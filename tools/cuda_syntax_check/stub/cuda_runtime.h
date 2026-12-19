@@ -8,7 +8,9 @@
 #define __device__ __attribute__((device))
 #define __host__ __attribute__((host))
 #define __shared__ __attribute__((shared))
+#define __launch_bounds__(...) __attribute__((launch_bounds(__VA_ARGS__)))
 #else
+#define __launch_bounds__(...)
 #define __global__
 #define __device__
 #define __host__
@@ -17,6 +19,7 @@
 #include <cstddef>
 struct dim3 { unsigned x, y, z; __host__ __device__ dim3(unsigned a = 1, unsigned b = 1, unsigned c = 1) : x(a), y(b), z(c) {} };
 struct float4 { float x, y, z, w; };
+#define __align__(n) __attribute__((aligned(n)))
 enum cudaError_t { cudaSuccess = 0 };
 enum cudaMemcpyKind { cudaMemcpyHostToDevice = 1, cudaMemcpyDeviceToHost = 2, cudaMemcpyDeviceToDevice = 3 };
 enum cudaDeviceAttr { cudaDevAttrClockRate = 13, cudaDevAttrMemoryClockRate = 36, cudaDevAttrGlobalMemoryBusWidth = 37, cudaDevAttrMultiProcessorCount = 16 };
@@ -65,4 +68,7 @@ __device__ float expf(float);
 __device__ float sqrtf(float);
 __device__ float fminf(float, float);
 __device__ float fmaxf(float, float);
+__device__ float fmaf(float, float, float);
+__device__ int min(int, int);
+__host__ __device__ inline float4 make_float4(float x, float y, float z, float w) { return {x, y, z, w}; }
 #endif

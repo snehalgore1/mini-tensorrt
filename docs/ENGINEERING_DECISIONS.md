@@ -312,3 +312,38 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   The timing results still count only after `moe_cuda_test` passes on the T4 with these fixes.
 - **Confirmed on the T4** (Colab, `ee4b9c4`): 92 passed, 0 failed. The tie-heavy top-k check
   reports 0 bad rows, and clamp gemm2 uses 0.019 of its budget (was 1.104 under `|ref|`).
+
+### D-MoE-22 · V1: a sync-free grouped GEMM, our own kernel (Checkpoint 4 for V1)
+- **Approved 2026-12-18.** The alternative was CUTLASS's grouped GEMM, which also reads problem
+  sizes on the device and carries less risk at large T. Our own kernel was chosen for what it
+  shows: the tile scheduler, the register blocking and the measured crossover against cuBLAS.
+- **Why not cuBLAS.** No cuBLAS entry point runs a grouped GEMM whose sizes exist only on the
+  device. `cublasSgemmGroupedBatched` takes m, n, k as host arrays (that needs V0's sync), and
+  padding every expert to the worst case for `cublasSgemmStridedBatched` multiplies the work by
+  up to E.
+- **What V1 changes, and only that.** The two expert GEMMs. Router, top-k, dispatch, gather,
+  bias, SwiGLU, combine and residual are V0's kernels, so V1 vs V0 isolates the GEMM. Fusing
+  bias or the gather into the GEMM is a later, separately measured change.
+- **Kernel (`moe::grouped_gemm`, `backends/cuda/moe.cu`).**
+  - One launch per projection. Grid = ⌈N/128⌉ column tiles × (⌈Tk/64⌉ + min(E, Tk)) row-tile
+    slots; that is an upper bound on Σ_e ⌈m_e/64⌉, so no host knowledge of the routing is
+    needed.
+  - Each block copies `offsets` into shared memory and maps its slot to (expert, first row).
+    Slots past the real tile count exit at once; empty experts own no slots.
+  - Tile 64×128×8, 256 threads, 4×8 outputs per thread (register blocking), float4 global
+    loads, A stored transposed and padded in shared memory (conflict-free), shared memory
+    double-buffered through a register prefetch.
+  - Each output has one writer and a fixed k order, so runs are bitwise repeatable. It is not
+    bitwise equal to cuBLAS (different summation order), so it is checked with the
+    term-magnitude gate (D-MoE-21).
+  - Limits, checked by the launcher: K and N multiples of 4 (float4), E ≤ 128. GPT-OSS dims
+    (K, N ∈ {2880, 5760}) and every golden case satisfy them.
+- **Sync audit of the V1 path.** Kernel launches only, plus cuBLAS for the router GEMM. No D2H
+  copy, no synchronize, no allocation, no legacy-default-stream work. The `routing_visible`
+  stage event is still recorded (empty) so stage tables line up across variants.
+- **Tests (before any timing).** Grouped GEMM vs a host double-precision reference on random
+  segmentations: empty experts, segments crossing tile boundaries, K with a tail (K mod 8 ≠ 0),
+  partial column tiles, Tk = 1, E = 128, and the GPT-OSS T = 1 shapes; output poisoned before
+  each launch; two runs bitwise equal. On the goldens: the grouped GEMM on each case's golden
+  stage inputs, and the whole layer in V1 (out, forced routing, 10 repeated runs bitwise).
+- **Hypothesis.** H2 in `docs/moe/HYPOTHESES.md`, pre-registered before any V1 data.

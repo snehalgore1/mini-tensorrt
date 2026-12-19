@@ -87,6 +87,40 @@ only resolved rows (Δ > spread) count toward the verdict.
 - **Still open.** The plan's second session (another day) has not run yet. Across sessions the
   conclusion is compared, not the timings.
 
-## H2–H5
+## H2: a sync-free grouped GEMM beats per-expert cuBLAS in the middle range of T
 
-These are pre-registered at their own variant checkpoints, before V1 and V2 exist.
+Pre-registered 2026-12-18, at the V1 checkpoint (D-MoE-22), before V1 has run on a GPU.
+
+- **Claim.** V1 (one launch per projection of our own grouped GEMM, reading `offsets` on the
+  device, no host sync) is faster than V0 (D2H + sync + one cuBLAS SGEMM per touched expert)
+  when T is in the middle range, where every expert gets a small slice of rows.
+- **Why it could hold (from session 1, RESULTS.md 1B).** At T = 64 and 256 with uniform or zipf
+  routing, V0 issues ~32 small cuBLAS calls of about 8–32 rows each, and is neither weight-bound
+  nor compute-bound: at T = 256 it reaches only 138 GB/s and 2.2 TFLOP/s (derived). A single
+  launch over all experts keeps every SM busy across experts instead of one expert at a time.
+- **Experiment.** `bench_moe_cuda` with V1 added to the interleaved variants: the same grid
+  (T ∈ {1, 4, 16, 64, 256, 1024, 4096} × routing ∈ {uniform, zipf s=1.2, same4}), the same
+  forced segments, the same non-GEMM kernels, 200 iterations, CUDA-event p50 / p95, L2
+  scrubbed. Run only after `moe_cuda_test` passes on the T4 with the V1 checks.
+- **Measured quantity.** Speedup = p50(V0) / p50(V1), and Δ = p50(V0) − p50(V1).
+- **Decision rule (approved 2026-12-18).**
+  - H2 is **supported** if the speedup is ≥ 1.2× for **both** uniform and zipf at **both**
+    T = 64 and T = 256, and in each of those four rows Δ is larger than the run-to-run spread
+    (the larger of V0's and V1's p95 − p50).
+  - It is **refuted** otherwise. A row whose Δ is inside the spread counts as "no resolved
+    speedup".
+  - The other rows (small T, large T, same4) are reported in full but do not decide H2.
+- **My prediction (estimate, made before any data).**
+  - **T = 64–256, uniform / zipf: 1.2–1.5×. H2 supported.** This is the weakest point of V0.
+  - **T ≤ 16: about 1.0–1.2×.** V0 already streams weights at 59–76% of spec. V1's first tile
+    (64×128) gives only ~90–180 active blocks on 40 SMs at T = 1, which may limit the bytes in
+    flight; if so, split-K is the next measured step, not part of V1.
+  - **T ≥ 1024: V1 slower than V0, perhaps 0.5–0.9×.** cuBLAS runs at 3.1–3.3 TFLOP/s there, and
+    a first register-blocked kernel rarely matches it. A loss here is kept as a result: it is the
+    case for a shape-based dispatcher (V1 below a crossover T, cuBLAS above it).
+  - Session 1 measured V0's host sync at ~20–28 µs, so nearly all of any V1 gain must come
+    from the GEMM itself, not from removing the sync.
+
+## H3–H5
+
+These are pre-registered at their own variant checkpoints, before the variants they test exist.

@@ -10,6 +10,10 @@
 //   3. Top-k vs the CPU MoETopK kernel on tie-heavy integer logits: idx EXACT.
 //   4. Whole layer, V0 and V0-oracle: out vs golden (term-magnitude gate), V0 == V0-oracle
 //      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing.
+//   5. V1 grouped GEMM (D-MoE-22) vs a host double reference on random segmentations (empty
+//      experts, tile-crossing segments, K tail, partial column tiles, Tk = 1, E = 128, GPT-OSS
+//      T = 1 shapes), output poisoned, two runs bitwise equal. V1 is also checked on the
+//      golden stage inputs (1.) and as a whole layer (4.).
 //
 // Run: ./build/backends/cuda/moe_cuda_test   (exit 0 = all pass). Also under compute-sanitizer.
 
@@ -188,6 +192,14 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
       gm::sgemm_rowmajor(cb, dag + (size_t)offg[e] * I, dw2 + (size_t)e * I * H,
                          dy + (size_t)offg[e] * H, offg[e + 1] - offg[e], H, I);
   gm::add_expert_bias(dy, db2, didxg, dsrcg, Tk, H, s);
+  // V1: the grouped GEMM on the same golden inputs, offsets read on the device (D-MoE-22)
+  int* doffg = up(offg);
+  float* dh1 = dnew<float>((size_t)Tk * 2 * I);
+  gm::grouped_gemm(dtsg, dw1, dh1, doffg, Tk, E, H, 2 * I, s);
+  gm::add_expert_bias(dh1, db1, didxg, dsrcg, Tk, 2 * I, s);
+  float* dy1 = dnew<float>((size_t)Tk * H);
+  gm::grouped_gemm(dag, dw2, dy1, doffg, Tk, E, I, H, s);
+  gm::add_expert_bias(dy1, db2, didxg, dsrcg, Tk, H, s);
   // combine(golden y_sorted, inv, w) and residual
   float* dyg = up(GF(c, "y_sorted")); int* dinvg = up(GI(c, "inv")); float* dwg = up(GF(c, "w"));
   float* dm = dnew<float>((size_t)T * H);
@@ -214,12 +226,17 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   expect_close(p + "swiglu a", down(da, (size_t)Tk * I), GF(c, "a"));
   expect_close(p + "gemm2+bias y_sorted (term-magnitude gate)", down(dy, (size_t)Tk * H),
                GF(c, "y_sorted"), mag_y.data());
+  expect_close(p + "V1 grouped gemm1+bias h (term gate)", down(dh1, (size_t)Tk * 2 * I),
+               GF(c, "h"), mag_h.data());
+  expect_close(p + "V1 grouped gemm2+bias y_sorted (term gate)", down(dy1, (size_t)Tk * H),
+               GF(c, "y_sorted"), mag_y.data());
   expect_close(p + "combine moe", down(dm, (size_t)T * H), GF(c, "moe"));
   expect_close(p + "residual out", down(dout, (size_t)T * H), GF(c, "out"));
 
   for (void* q : std::vector<void*>{dx, dscale, dt, dtg, dgw, dgb, dlog, dlg, dw, didx, didxg,
                                     dsrc, dinv, doff, dsrcg, dts, dtsg, dw1, db1, dh, dhg, da,
-                                    dag, dw2, db2, dy, dyg, dinvg, dwg, dm, dmg, dout})
+                                    dag, dw2, db2, dy, dyg, dinvg, dwg, dm, dmg, dout,
+                                    doffg, dh1, dy1})
     CK(cudaFree(q));
 }
 
@@ -334,6 +351,19 @@ void layer_case(const std::string& c) {
   }
   report(c + ": 10 repeated runs bitwise identical", same);
 
+  // V1 (sync-free grouped GEMM): golden output, bitwise repeatable.
+  layer.enqueue(cuda::MoEVariant::kV1);
+  CK(cudaStreamSynchronize(layer.stream()));
+  const auto out_v1 = layer.download_f(layer.buffers().out, n);
+  expect_close(c + ": layer V1 out (term-magnitude gate)", out_v1, ref, mag.data());
+  bool same1 = true;
+  for (int r = 0; r < 10 && same1; ++r) {
+    layer.enqueue(cuda::MoEVariant::kV1);
+    CK(cudaStreamSynchronize(layer.stream()));
+    same1 = layer.download_f(layer.buffers().out, n) == out_v1;
+  }
+  report(c + ": V1 10 repeated runs bitwise identical", same1);
+
   // Forced routing = the golden routing must reproduce the same output.
   const auto gi = GI(c, "idx");
   const auto gwt = GF(c, "w");
@@ -342,6 +372,78 @@ void layer_case(const std::string& c) {
   CK(cudaStreamSynchronize(layer.stream()));
   expect_close(c + ": forced routing (golden idx,w) out", layer.download_f(layer.buffers().out, n),
                ref, mag.data());
+  layer.enqueue(cuda::MoEVariant::kV1);
+  CK(cudaStreamSynchronize(layer.stream()));
+  expect_close(c + ": V1 forced routing (golden idx,w) out",
+               layer.download_f(layer.buffers().out, n), ref, mag.data());
+}
+
+// ---- 5. V1 grouped GEMM vs a host double reference, random segmentations -------------------
+// One case: segment sizes per expert (zeros allowed), K, N. Inputs are random in [-1, 1);
+// the reference is computed in double; the gate is the term-magnitude rule with zero bias.
+void grouped_case(const std::string& name, const std::vector<int>& sizes, int K, int N,
+                  std::mt19937& rng, cudaStream_t s) {
+  const int E = (int)sizes.size();
+  std::vector<int> off(E + 1, 0);
+  for (int e = 0; e < E; ++e) off[e + 1] = off[e] + sizes[e];
+  const int Tk = off[E];
+  std::uniform_real_distribution<float> U(-1.f, 1.f);
+  std::vector<float> A((size_t)Tk * K), W((size_t)E * K * N);
+  for (float& v : A) v = U(rng);
+  for (float& v : W) v = U(rng);
+  std::vector<float> ref((size_t)Tk * N);
+  for (int e = 0; e < E; ++e)
+    for (int r = off[e]; r < off[e + 1]; ++r) {
+      std::vector<double> acc(N, 0.0);
+      for (int i = 0; i < K; ++i) {
+        const double a = A[(size_t)r * K + i];
+        const float* w = &W[((size_t)e * K + i) * N];
+        for (int c = 0; c < N; ++c) acc[c] += a * w[c];
+      }
+      for (int c = 0; c < N; ++c) ref[(size_t)r * N + c] = (float)acc[c];
+    }
+  const std::vector<float> mag =
+      expert_gemm_term_magnitude(A, W, std::vector<float>((size_t)E * N, 0.f), off, K, N);
+
+  float* dA = up(A); float* dW = up(W); int* dOff = up(off);
+  float* dC = dnew<float>((size_t)Tk * N);  // poisoned: an unwritten row fails the check
+  gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
+  CK(cudaStreamSynchronize(s));
+  const auto got = down(dC, (size_t)Tk * N);
+  char dims[96];
+  std::snprintf(dims, sizeof(dims), " [E=%d Tk=%d K=%d N=%d]", E, Tk, K, N);
+  expect_close("V1 gemm " + name + dims, got, ref, mag.data());
+  CK(cudaMemset(dC, 0xFF, (size_t)Tk * N * sizeof(float)));
+  CK(cudaDeviceSynchronize());  // poison lands before the second run (D-MoE-21)
+  gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
+  CK(cudaStreamSynchronize(s));
+  report("V1 gemm " + name + " bitwise repeatable", down(dC, (size_t)Tk * N) == got);
+  CK(cudaFree(dA)); CK(cudaFree(dW)); CK(cudaFree(dOff)); CK(cudaFree(dC));
+}
+
+void grouped_vs_reference(cudaStream_t s) {
+  std::mt19937 rng(23);
+  // Random sizes, some experts empty, segments up to ~2.5 row tiles; K % 8 == 4 (tail),
+  // N not a multiple of the 128-column tile.
+  std::vector<int> sz(8);
+  for (int& v : sz) v = (rng() % 3 == 0) ? 0 : (int)(rng() % 160);
+  grouped_case("random sizes, K tail, partial N", sz, 388, 300, rng, s);
+  // Only two experts used: one row, and 129 rows (two full tiles + 1).
+  grouped_case("two experts, 1 and 129 rows", {0, 0, 1, 0, 0, 129, 0, 0}, 64, 132, rng, s);
+  // A single row in the last expert.
+  grouped_case("Tk = 1, last expert", {0, 0, 0, 1}, 16, 8, rng, s);
+  // E = 128 (the limit), small K / N.
+  std::vector<int> sz128(128);
+  for (int& v : sz128) v = (int)(rng() % 12);
+  grouped_case("E = 128", sz128, 36, 68, rng, s);
+  // GPT-OSS T = 1 shapes (K, N from the real layer): 4 single-row experts among 6, two empty.
+  // E is kept small only to bound host memory (one expert of gemm1 is 66 MB).
+  const std::vector<int> t1{1, 1, 0, 1, 0, 1};
+  grouped_case("GPT-OSS T=1 gemm1", t1, 2880, 5760, rng, s);
+  grouped_case("GPT-OSS T=1 gemm2", t1, 2880, 2880, rng, s);
+  // GPT-OSS dims, 256 rows skewed (tile-crossing, a 1-row expert, partial last tiles).
+  const std::vector<int> t64{100, 64, 0, 1, 91, 0};
+  grouped_case("GPT-OSS 256 rows, 4 experts gemm2", t64, 2880, 2880, rng, s);
 }
 
 }  // namespace
@@ -364,6 +466,7 @@ int main() {
   dispatch_vs_cpu(s);
   topk_vs_cpu(s);
   for (const char* c : {"small", "four", "clamp", "e32", "sparse"}) layer_case(c);
+  grouped_vs_reference(s);
   cublasDestroy(cb);
   CK(cudaStreamDestroy(s));
 

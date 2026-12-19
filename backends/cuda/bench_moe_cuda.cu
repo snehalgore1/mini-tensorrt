@@ -5,17 +5,18 @@
 //       [--routing uniform,zipf,same4] [--iters 200] [--warmup 20] [--stages]
 //       [--check-max-T 64] [--no-scrub] [--sha <git sha>] [--csv path]
 //
-// Variants so far: V0 and V0-oracle (moe_layer.h). For every (routing, T):
-//   - routing is FORCED from one synthetic generator, so both variants see identical expert
+// Variants: V0, V0-oracle and V1 (moe_layer.h). For every (routing, T):
+//   - routing is FORCED from one synthetic generator, so all variants see identical expert
 //     segments (the router and top-k still run and are timed)
 //   - timing: CUDA events around one enqueue() on the layer stream; the host waits for the
 //     stop event OUTSIDE the measured interval; iterations interleave V0 / V0-oracle so clock
-//     drift hits both; optional 64 MB L2 scrub before each iteration (outside the interval)
+//     drift hits all; optional 64 MB L2 scrub before each iteration (outside the interval)
 //   - p50 / p95 / mean / CV over --iters, after --warmup
 //   - host time spent inside enqueue() (for V0 this includes the blocking sync), as weak
 //     supporting evidence only
-//   - correctness on every row: V0 == V0-oracle bitwise; for T <= --check-max-T also GPU vs the
-//     CPU kernels on the same forced routing (max abs / max rel / normwise rel)
+//   - correctness on every row: V0 == V0-oracle bitwise, and V1 vs V0 (normwise rel, any T);
+//     for T <= --check-max-T also each variant vs the CPU kernels on the same forced routing
+//     (max abs / max rel / normwise rel)
 //   - --stages: extra instrumented runs with an event after each stage (H5 breakdown)
 // Weights are random (fan-in scaled): speed does not depend on their values; correctness is
 // covered by moe_cuda_test. All setup (allocation, upload, routing upload) is outside timing.
@@ -214,7 +215,8 @@ int main(int argc, char** argv) {
   if (csv) {
     std::fputs(header, csv);
     std::fputs("routing,T,experts_touched,variant,p50_ms,p95_ms,mean_ms,cv,host_enqueue_p50_ms,"
-               "v0_eq_oracle,max_abs,max_rel,normwise_rel,layer_device_MB,used_device_MB\n", csv);
+               "v0_eq_oracle,max_abs,max_rel,normwise_rel,layer_device_MB,used_device_MB,"
+               "vs_v0_normwise_rel\n", csv);
   }
 
   // ---- weights (host, runtime layout), generated once ----------------------------------------
@@ -233,7 +235,8 @@ int main(int argc, char** argv) {
   void* scrub_buf = nullptr;
   const size_t kScrub = 64u << 20;  // > T4's 4 MB L2
   BK(cudaMalloc(&scrub_buf, kScrub));
-  const MoEVariant variants[2] = {MoEVariant::kV0, MoEVariant::kV0Oracle};
+  constexpr int kNV = 3;
+  const MoEVariant variants[kNV] = {MoEVariant::kV0, MoEVariant::kV0Oracle, MoEVariant::kV1};
 
   for (const int T : Ts) {
     size_t free0 = 0, total = 0;
@@ -263,31 +266,47 @@ int main(int argc, char** argv) {
       const int U = (int)std::count_if(cnt.begin(), cnt.end(), [](int c) { return c > 0; });
 
       // correctness for this row
-      layer.enqueue(MoEVariant::kV0);
-      BK(cudaStreamSynchronize(layer.stream()));
-      const auto out_v0 = layer.download_f(layer.buffers().out, (int64_t)T * H);
-      layer.enqueue(MoEVariant::kV0Oracle);
-      BK(cudaStreamSynchronize(layer.stream()));
-      const bool eq = layer.download_f(layer.buffers().out, (int64_t)T * H) == out_v0;
-      double max_abs = -1, max_rel = -1, norm_rel = -1;
+      std::vector<std::vector<float>> outs(kNV);
+      for (int vi = 0; vi < kNV; ++vi) {
+        layer.enqueue(variants[vi]);
+        BK(cudaStreamSynchronize(layer.stream()));
+        outs[vi] = layer.download_f(layer.buffers().out, (int64_t)T * H);
+      }
+      const bool eq = outs[1] == outs[0];
+      // normwise rel of each variant vs V0 (V1's GEMM sums in a different order than cuBLAS)
+      double vs_v0[kNV];
+      for (int vi = 0; vi < kNV; ++vi) {
+        double d = 0, r = 0;
+        for (size_t i = 0; i < outs[0].size(); ++i) {
+          d = std::max(d, std::fabs((double)outs[vi][i] - outs[0][i]));
+          r = std::max(r, (double)std::fabs(outs[0][i]));
+        }
+        vs_v0[vi] = d / r;
+      }
+      double max_abs[kNV], max_rel[kNV], norm_rel[kNV];
+      std::fill(max_abs, max_abs + kNV, -1.0);
+      std::fill(max_rel, max_rel + kNV, -1.0);
+      std::fill(norm_rel, norm_rel + kNV, -1.0);
       if (T <= check_max_T) {
         const auto ref = cpu_reference(T, x, idx, wv, Wmap);
-        double rmax = 0;
-        max_abs = 0;
-        max_rel = 0;
-        for (size_t i = 0; i < ref.size(); ++i) {
-          const double d = std::fabs((double)out_v0[i] - ref[i]);
-          max_abs = std::max(max_abs, d);
-          rmax = std::max(rmax, (double)std::fabs(ref[i]));
-          if (std::fabs(ref[i]) >= 0.1) max_rel = std::max(max_rel, d / std::fabs(ref[i]));
+        for (int vi = 0; vi < kNV; ++vi) {
+          double rmax = 0;
+          max_abs[vi] = 0;
+          max_rel[vi] = 0;
+          for (size_t i = 0; i < ref.size(); ++i) {
+            const double d = std::fabs((double)outs[vi][i] - ref[i]);
+            max_abs[vi] = std::max(max_abs[vi], d);
+            rmax = std::max(rmax, (double)std::fabs(ref[i]));
+            if (std::fabs(ref[i]) >= 0.1) max_rel[vi] = std::max(max_rel[vi], d / std::fabs(ref[i]));
+          }
+          norm_rel[vi] = max_abs[vi] / rmax;
         }
-        norm_rel = max_abs / rmax;
       }
 
       // timing, interleaved
-      std::vector<double> ms[2], host[2];
+      std::vector<double> ms[kNV], host[kNV];
       for (int it = 0; it < warmup + iters; ++it) {
-        for (int vi = 0; vi < 2; ++vi) {
+        for (int vi = 0; vi < kNV; ++vi) {
           if (scrub) BK(cudaMemsetAsync(scrub_buf, it & 0xff, kScrub, layer.stream()));
           BK(cudaEventRecord(ev0, layer.stream()));
           const auto h0 = std::chrono::steady_clock::now();
@@ -303,24 +322,27 @@ int main(int argc, char** argv) {
           }
         }
       }
-      for (int vi = 0; vi < 2; ++vi) {
+      for (int vi = 0; vi < kNV; ++vi) {
         std::printf("%-8s T=%5d U=%2d %-9s p50=%9.3f ms p95=%9.3f mean=%9.3f cv=%.3f "
                     "host_enq_p50=%8.3f ms  v0==oracle:%s  max_abs=%.2e max_rel=%.2e norm_rel=%.2e"
-                    "  layer=%.0f MB used=%.0f MB\n",
+                    "  vs_v0=%.2e  layer=%.0f MB used=%.0f MB\n",
                     routing.c_str(), T, U, cuda::variant_name(variants[vi]), pct(ms[vi], 0.5),
                     pct(ms[vi], 0.95), mean(ms[vi]), cv(ms[vi]), pct(host[vi], 0.5),
-                    eq ? "yes" : "NO", max_abs, max_rel, norm_rel, layer_mb, used_mb);
+                    eq ? "yes" : "NO", max_abs[vi], max_rel[vi], norm_rel[vi], vs_v0[vi], layer_mb,
+                    used_mb);
         if (csv)
-          std::fprintf(csv, "%s,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3e,%.3e,%.3e,%.1f,%.1f\n",
+          std::fprintf(csv,
+                       "%s,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3e,%.3e,%.3e,%.1f,%.1f,%.3e\n",
                        routing.c_str(), T, U, cuda::variant_name(variants[vi]), pct(ms[vi], 0.5),
                        pct(ms[vi], 0.95), mean(ms[vi]), cv(ms[vi]), pct(host[vi], 0.5), eq ? 1 : 0,
-                       max_abs, max_rel, norm_rel, layer_mb, used_mb);
+                       max_abs[vi], max_rel[vi], norm_rel[vi], layer_mb, used_mb, vs_v0[vi]);
       }
-      std::printf("%-8s T=%5d  V0 - V0-oracle (p50) = %.3f ms\n", routing.c_str(), T,
-                  pct(ms[0], 0.5) - pct(ms[1], 0.5));
+      std::printf("%-8s T=%5d  V0 - V0-oracle (p50) = %.3f ms   V0 / V1 (p50) = %.3fx\n",
+                  routing.c_str(), T, pct(ms[0], 0.5) - pct(ms[1], 0.5),
+                  pct(ms[0], 0.5) / pct(ms[2], 0.5));
 
       if (stages) {  // instrumented runs: median duration of each stage
-        for (int vi = 0; vi < 2; ++vi) {
+        for (int vi = 0; vi < kNV; ++vi) {
           std::vector<std::vector<double>> per(cuda::kNumStages);
           for (int it = 0; it < 30; ++it) {
             if (scrub) BK(cudaMemsetAsync(scrub_buf, 0, kScrub, layer.stream()));

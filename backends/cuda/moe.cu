@@ -1,5 +1,6 @@
 #include "backends/cuda/moe.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -219,6 +220,124 @@ __global__ void add_k(const float* a, const float* b, float* out, long long n) {
   if (i < n) out[i] = a[i] + b[i];
 }
 
+
+// ---- V1 grouped GEMM (D-MoE-22) ------------------------------------------------------------
+// Block tile 64 x 128 x 8, 256 threads; thread (ty, tx) = (tid / 16, tid % 16) owns rows
+// ty*4 .. ty*4+3 and columns tx*4 .. tx*4+3 and 64+tx*4 .. 64+tx*4+3 of the tile (4 x 8
+// accumulators). blockIdx.x = column tile, blockIdx.y = row-tile SLOT; slot -> (expert, rows)
+// is resolved from offsets in shared memory, so the host never needs the routing.
+constexpr int kGBM = 64, kGBN = 128, kGBK = 8, kGThreads = 256, kGPadA = 4;
+constexpr int kGMaxE = 128;
+
+__global__ void __launch_bounds__(kGThreads)
+grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* __restrict__ C,
+               const int* __restrict__ offsets, int E, int K, int N) {
+  __shared__ int s_off[kGMaxE + 1];
+  __shared__ int s_e, s_row0, s_row1;
+  __shared__ __align__(16) float As[2][kGBK][kGBM + kGPadA];  // A tile, transposed (k-major)
+  __shared__ __align__(16) float Bs[2][kGBK][kGBN];
+
+  const int tid = threadIdx.x;
+  for (int i = tid; i <= E; i += kGThreads) s_off[i] = offsets[i];
+  __syncthreads();
+  if (tid == 0) {
+    // Walk the experts' row tiles in order: slot -> (expert, first row). Empty experts own none.
+    int slot = blockIdx.y, e_hit = -1, r0 = 0, r1 = 0;
+    for (int e = 0; e < E; ++e) {
+      const int lo = s_off[e], m = s_off[e + 1] - lo;
+      const int nt = (m + kGBM - 1) / kGBM;
+      if (slot < nt) { e_hit = e; r0 = lo + slot * kGBM; r1 = s_off[e + 1]; break; }
+      slot -= nt;
+    }
+    s_e = e_hit; s_row0 = r0; s_row1 = r1;
+  }
+  __syncthreads();
+  const int e = s_e;
+  if (e < 0) return;  // slot past the real tile count (uniform across the block)
+  const int row0 = s_row0, row_end = min(s_row1, row0 + kGBM);
+  const int n0 = blockIdx.x * kGBN;
+  const float* We = W + static_cast<size_t>(e) * K * N;
+
+  // Load mapping. A: threads 0..127 each load one float4 (row tid/2, k (tid%2)*4).
+  //               B: every thread loads one float4 (k tid/32, col (tid%32)*4).
+  const int a_row = tid >> 1, a_k = (tid & 1) * 4;
+  const int b_k = tid >> 5, b_col = (tid & 31) * 4;
+  const bool a_loader = tid < (kGBM * kGBK / 4);
+  const int a_r = row0 + a_row;
+  const int b_c = n0 + b_col;
+  float4 ra = make_float4(0.f, 0.f, 0.f, 0.f), rb = ra;
+
+  // K % 4 == 0 and N % 4 == 0, so each float4 is entirely inside or entirely outside.
+  auto load = [&](int k0) {
+    const float4 z = make_float4(0.f, 0.f, 0.f, 0.f);
+    if (a_loader) {
+      const int kk = k0 + a_k;
+      ra = (a_r < row_end && kk < K)
+               ? *reinterpret_cast<const float4*>(A + static_cast<size_t>(a_r) * K + kk)
+               : z;
+    }
+    const int kk = k0 + b_k;
+    rb = (kk < K && b_c < N)
+             ? *reinterpret_cast<const float4*>(We + static_cast<size_t>(kk) * N + b_c)
+             : z;
+  };
+  auto store = [&](int buf) {
+    if (a_loader) {
+      As[buf][a_k + 0][a_row] = ra.x;
+      As[buf][a_k + 1][a_row] = ra.y;
+      As[buf][a_k + 2][a_row] = ra.z;
+      As[buf][a_k + 3][a_row] = ra.w;
+    }
+    *reinterpret_cast<float4*>(&Bs[buf][b_k][b_col]) = rb;
+  };
+
+  const int tx = tid & 15, ty = tid >> 4;
+  float acc[4][8];
+#pragma unroll
+  for (int i = 0; i < 4; ++i)
+#pragma unroll
+    for (int j = 0; j < 8; ++j) acc[i][j] = 0.f;
+
+  const int nk = (K + kGBK - 1) / kGBK;
+  load(0);
+  store(0);
+  __syncthreads();
+  for (int t = 0; t < nk; ++t) {
+    const int cur = t & 1;
+    if (t + 1 < nk) load((t + 1) * kGBK);  // prefetch into registers, overlaps the math below
+#pragma unroll
+    for (int kk = 0; kk < kGBK; ++kk) {
+      const float4 a = *reinterpret_cast<const float4*>(&As[cur][kk][ty * 4]);
+      const float4 b0 = *reinterpret_cast<const float4*>(&Bs[cur][kk][tx * 4]);
+      const float4 b1 = *reinterpret_cast<const float4*>(&Bs[cur][kk][64 + tx * 4]);
+      const float av[4] = {a.x, a.y, a.z, a.w};
+      const float bv[8] = {b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w};
+#pragma unroll
+      for (int i = 0; i < 4; ++i)
+#pragma unroll
+        for (int j = 0; j < 8; ++j) acc[i][j] = fmaf(av[i], bv[j], acc[i][j]);
+    }
+    // The other buffer was last read in iteration t-1, which ended with a barrier.
+    if (t + 1 < nk) store(cur ^ 1);
+    __syncthreads();
+  }
+
+#pragma unroll
+  for (int i = 0; i < 4; ++i) {
+    const int r = row0 + ty * 4 + i;
+    if (r >= row_end) continue;
+    float* crow = C + static_cast<size_t>(r) * N;
+#pragma unroll
+    for (int h = 0; h < 2; ++h) {
+      const int c = n0 + h * 64 + tx * 4;
+      if (c < N)
+        *reinterpret_cast<float4*>(crow + c) =
+            make_float4(acc[i][h * 4 + 0], acc[i][h * 4 + 1], acc[i][h * 4 + 2],
+                        acc[i][h * 4 + 3]);
+    }
+  }
+}
+
 }  // namespace
 
 void rmsnorm(const float* x, const float* scale, float* t, int T, int H, float eps,
@@ -284,6 +403,25 @@ void combine(const float* y_sorted, const int* inv, const float* w, float* m, in
 void add(const float* a, const float* b, float* out, int n, cudaStream_t s) {
   if (n == 0) return;
   add_k<<<grid_for(n), kThreads, 0, s>>>(a, b, out, n);
+  MOE_CK(cudaGetLastError());
+}
+
+void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
+                  int K, int N, cudaStream_t s) {
+  if (Tk == 0) return;
+  if (K % 4 != 0 || N % 4 != 0 || E < 1 || E > kGMaxE || K <= 0 || N <= 0) {
+    std::fprintf(stderr, "moe::grouped_gemm: needs K%%4==0, N%%4==0, 1<=E<=%d (K=%d N=%d E=%d)\n",
+                 kGMaxE, K, N, E);
+    std::abort();
+  }
+  // Upper bound on sum_e ceil(m_e / BM): each non-empty expert adds at most one partial tile.
+  const long long slots = (Tk + kGBM - 1) / kGBM + std::min(E, Tk);
+  if (slots > 65535) {
+    std::fprintf(stderr, "moe::grouped_gemm: Tk=%d needs %lld row slots (> 65535)\n", Tk, slots);
+    std::abort();
+  }
+  const dim3 grid((N + kGBN - 1) / kGBN, static_cast<unsigned>(slots));
+  grouped_gemm_k<<<grid, kGThreads, 0, s>>>(A, W, C, offsets, E, K, N);
   MOE_CK(cudaGetLastError());
 }
 

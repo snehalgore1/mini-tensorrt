@@ -52,6 +52,14 @@ void combine(const float* y_sorted, const int* inv, const float* w, float* m, in
 // out[i] = a[i] + b[i].
 void add(const float* a, const float* b, float* out, int n, cudaStream_t s);
 
+// V1 expert GEMM (D-MoE-22): for every expert e, rows [offsets[e], offsets[e+1]) of
+//   C[Tk,N] = A[Tk,K] @ W[e]   (W is [E,K,N] row-major)
+// in ONE launch that reads `offsets` on the device: no host copy, no sync. Rows of empty experts
+// do not exist, so every row of C in [0, Tk) is written exactly once. Bitwise repeatable, not
+// bitwise equal to cuBLAS. Requires K % 4 == 0, N % 4 == 0, E <= 128. Aborts otherwise.
+void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
+                  int K, int N, cudaStream_t s);
+
 // Row-major C[M,N] = A[M,K] @ B[K,N] with cuBLAS. The handle must already be bound to the
 // intended stream (cublasSetStream) and given a fixed workspace (cublasSetWorkspace) so that
 // cuBLAS never allocates in a timed path. Aborts on error.

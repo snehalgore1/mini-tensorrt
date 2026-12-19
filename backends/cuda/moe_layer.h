@@ -5,7 +5,7 @@
 //
 // Owns every device buffer and ONE copy of the weights, shared by all variants. Everything is
 // allocated and uploaded in the constructor; enqueue() never allocates, never copies weights,
-// and (except V0's one intended sync) never synchronizes.
+// and (except V0's one intended sync) never synchronizes. V1 never synchronizes at all.
 //
 // Variants implemented so far (Checkpoint 4, one variant per approval):
 //   V0         device router + top-k + dispatch + gather, then D2H copy of offsets[E+1] into
@@ -17,6 +17,9 @@
 //              routing host-visible (D2H + sync + the GPU idling while the host waits). It is a
 //              measurement device, not a deployable path: it is only valid while the routing is
 //              unchanged since prepare_oracle().
+//   V1         sync-free (D-MoE-22): the same kernels as V0 except the expert GEMMs, which are
+//              one moe::grouped_gemm launch per projection that reads offsets ON THE DEVICE.
+//              No D2H copy, no synchronize; the whole layer is enqueued without waiting.
 //
 // Routing source: by default dispatch consumes the router's own top-k output. For the study,
 // set_forced_routing() uploads synthetic (idx, w) once; the router and top-k STILL run every
@@ -46,7 +49,7 @@ struct MoEWeightsHost {
   const float* b2;          // [E, H]
 };
 
-enum class MoEVariant { kV0, kV0Oracle };
+enum class MoEVariant { kV0, kV0Oracle, kV1 };
 const char* variant_name(MoEVariant v);
 
 // Stage boundaries for the instrumented (H5) runs. Events are recorded on the layer stream

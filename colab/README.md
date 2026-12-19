@@ -149,3 +149,28 @@ day. Paste every output block back; only pasted outputs go into the docs.
   closing.
 - **Clocks.** You cannot lock clocks on Colab either. The `nvidia-smi` lines record what you
   observed.
+
+## MoE study, V1 (sync-free grouped GEMM, H2)
+
+V1 is in the same binaries as V0. `moe_cuda_test` now also checks V1, and `bench_moe_cuda` times
+V0, V0-oracle and V1 interleaved, so this is the same runbook with a new CSV name. H2 is
+pre-registered in `docs/moe/HYPOTHESES.md`; its timing counts only after step 3 passes.
+
+Run blocks **1, 2, 3 and the sanitizers** from the section above unchanged. Step 3 must still
+end with `0 failed`; the new checks have `V1` in their names. Then:
+
+```bash
+# 4a. Smoke benchmark: three variants per row, and a "V0 / V1 (p50)" line
+!./build/backends/cuda/bench_moe_cuda --T 1,64,256 --iters 20 --warmup 5
+```
+
+```bash
+# 4b. Full sweep + stage breakdown (about 1.5x the V0-only sweep)
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!./build/backends/cuda/bench_moe_cuda --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_v1.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!cat /content/bench_moe_cuda_v1.csv
+```
+
+Paste the whole output of 3, the sanitizers, and 4b (the stdout, not only the CSV: the stage
+breakdown is only in the stdout).

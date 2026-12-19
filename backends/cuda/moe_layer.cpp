@@ -38,6 +38,7 @@ const char* variant_name(MoEVariant v) {
   switch (v) {
     case MoEVariant::kV0: return "V0";
     case MoEVariant::kV0Oracle: return "V0-oracle";
+    case MoEVariant::kV1: return "V1";
   }
   return "?";
 }
@@ -174,6 +175,8 @@ void MoELayerCuda::expert_gemms(const int* host_off, const float* A, const float
 //   V0:        kernel launches + cuBLAS (async on stream_), cudaEventRecord (optional),
 //              ONE cudaMemcpyAsync D2H (offsets, pinned) + ONE cudaStreamSynchronize.
 //   V0-oracle: kernel launches + cuBLAS + cudaEventRecord only. No copy, no sync.
+//   V1:        kernel launches + the router's cuBLAS call + cudaEventRecord only. No copy, no
+//              sync; the expert GEMMs read offsets on the device (D-MoE-22).
 // No cudaMalloc/cudaFree, no synchronous cudaMemcpy, no legacy default stream (stream_ is
 // non-blocking; cuBLAS is bound to it and has a fixed workspace).
 void MoELayerCuda::enqueue(MoEVariant v, cudaEvent_t* ev) {
@@ -195,27 +198,36 @@ void MoELayerCuda::enqueue(MoEVariant v, cudaEvent_t* ev) {
   moe::gather_rows(b_.t, b_.src, b_.t_sorted, Tk, H, k, s);
   rec(kStGather);
 
-  const int* off = nullptr;
+  // Routing made visible to whoever issues the expert GEMMs.
+  const int* off = nullptr;  // host offsets (V0 / V0-oracle); V1 reads b_.offsets on the device
   if (v == MoEVariant::kV0) {
     ML_CK(cudaMemcpyAsync(offsets_pinned_, b_.offsets, sizeof(int) * (E + 1),
                           cudaMemcpyDeviceToHost, s));
     ML_CK(cudaStreamSynchronize(s));  // the host needs the segment sizes to issue the GEMMs
     off = offsets_pinned_;
-  } else {
+  } else if (v == MoEVariant::kV0Oracle) {
     if (!oracle_ready_) {
       std::fprintf(stderr, "V0-oracle: call prepare_oracle() after any input/routing change\n");
       std::abort();
     }
     off = oracle_offsets_.data();
-  }
+  }  // V1: nothing to do here; the stage event is still recorded so stage tables line up
   rec(kStRoutingVisible);
 
-  expert_gemms(off, b_.t_sorted, w1t_, b_.h, H, 2 * I);
+  // The only place the variants differ after this point (D-MoE-22).
+  auto gemm = [&](const float* A, const float* W, float* C, int K, int N) {
+    if (v == MoEVariant::kV1)
+      moe::grouped_gemm(A, W, C, b_.offsets, Tk, E, K, N, s);
+    else
+      expert_gemms(off, A, W, C, K, N);
+  };
+
+  gemm(b_.t_sorted, w1t_, b_.h, H, 2 * I);
   rec(kStGemm1);
   moe::add_expert_bias(b_.h, b1_, idx_active(), b_.src, Tk, 2 * I, s);
   moe::swiglu_interleaved(b_.h, b_.a, Tk, I, alpha_, limit_, s);
   rec(kStBias1Swiglu);
-  expert_gemms(off, b_.a, w2t_, b_.y_sorted, I, H);
+  gemm(b_.a, w2t_, b_.y_sorted, I, H);
   rec(kStGemm2);
   moe::add_expert_bias(b_.y_sorted, b2_, idx_active(), b_.src, Tk, H, s);
   rec(kStBias2);
