@@ -671,3 +671,72 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
   (same4 T = 16: CV 12.6%, p95 0.38 ms above p50).
 - **What this means for V1 / V2.** Removing the host sync alone can recover at most the
   ~20–28 µs measured here. Any real speedup has to come from the expert GEMMs.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): V1 vs V0, H2
+
+- **What was run.** The same layer and grid as the H1 run, with a third variant:
+  - **V1:** the expert GEMMs are one launch per projection of our own grouped GEMM, which reads
+    the expert offsets on the device (no D2H copy, no sync). Every other kernel is V0's
+    (D-MoE-22).
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver / runtime API 13000.
+  Clocks not lockable. Observed before the sweep: 1590 MHz SM / 5000 MHz memory, 79 °C,
+  49.9 W. After: 1590 / 5000 MHz, 76 °C, 47.3 W.
+- **Command.** `bench_moe_cuda --stages --sha fc3e223 --csv bench_moe_cuda_v1.csv`
+  (`colab/README.md`, "MoE study, V1"). V0, V0-oracle and V1 interleaved, 200 iterations after
+  20 warm-up, L2 scrubbed. The stage breakdown runs each variant back-to-back (30 runs, median
+  of the last 25 per stage).
+- **Correctness gate.** `moe_cuda_test` 131/131 at `fc3e223` (the 92 earlier checks plus 39 V1
+  checks). The one compute-sanitizer summary pasted reports 0 errors; the other two were not
+  pasted.
+- **Repeats.** One session. Compare timings only within it.
+- **Raw data.** `docs/moe/data/bench_moe_cuda_v1_s1.csv` and
+  `docs/moe/data/bench_moe_cuda_v1_s1_stdout.txt`.
+
+| Routing | T | U | V0 p50 (ms) | V1 p50 (ms) | V0 / V1, interleaved | Spread (ms) | V0 / V1, back-to-back stage sums | V1 GEMM ms (V0 GEMM ms) |
+|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.89 | 4.44 | 0.43× | 0.13 | 0.42× | 4.41 (1.79) |
+| zipf | 1 | 4 | 1.90 | 4.44 | 0.43× | 0.13 | 0.42× | 4.46 (1.80) |
+| same4 | 1 | 4 | 1.90 | 4.55 | 0.42× | 0.03 | 0.42× | 4.47 (1.80) |
+| uniform | 4 | 14 | 6.41 | 15.20 | 0.42× | 0.42 | 0.42× | 15.28 (6.28) |
+| zipf | 4 | 9 | 4.04 | 10.11 | 0.40× | 0.18 | 0.41× | 9.87 (3.92) |
+| same4 | 4 | 4 | 1.77 | 4.59 | 0.39× | 0.14 | 0.39× | 4.49 (1.67) |
+| uniform | 16 | 27 | 11.59 | 27.98 | 0.41× | 0.34 | 0.41× | 28.17 (11.47) |
+| zipf | 16 | 21 | 9.48 | 22.38 | 0.42× | 0.54 | 0.43× | 22.35 (9.56) |
+| same4 | 16 | 4 | 2.39 | 5.20 | 0.46× | 0.28 | 0.58× | 4.73 (2.68) |
+| **uniform** | **64** | 32 | 17.10 | 46.05 | **0.37×** | 3.19 | 0.71× | 34.93 (24.49) |
+| **zipf** | **64** | 31 | 15.62 | 37.37 | **0.42×** | 2.52 | 0.54× | 33.19 (17.89) |
+| same4 | 64 | 4 | 4.37 | 6.65 | 0.66× | 0.40 | 0.89× | 5.40 (4.72) |
+| **uniform** | **256** | 32 | 26.51 | 47.98 | **0.55×** | 1.09 | 0.76× | 39.64 (29.95) |
+| **zipf** | **256** | 32 | 27.41 | 51.83 | **0.53×** | 1.67 | 0.70× | 44.33 (30.68) |
+| same4 | 256 | 4 | 15.98 | 25.03 | 0.64× | 0.72 | 0.80× | 21.02 (16.50) |
+| uniform | 1024 | 32 | 81.71 | 109.02 | 0.75× | 1.00 | 0.84× | 99.25 (83.10) |
+| zipf | 1024 | 32 | 76.47 | 108.73 | 0.70× | 1.64 | 0.77× | 101.21 (77.22) |
+| same4 | 1024 | 4 | 64.46 | 95.45 | 0.68× | 0.99 | 0.82× | 84.70 (68.50) |
+| uniform | 4096 | 32 | 271.22 | 383.18 | 0.71× | 2.88 | 0.73× | 367.40 (263.55) |
+| zipf | 4096 | 32 | 287.93 | 380.26 | 0.76× | 4.04 | 0.78× | 367.43 (282.44) |
+| same4 | 4096 | 4 | 276.72 | 359.57 | 0.77× | 3.17 | 0.81× | 338.06 (270.50) |
+
+- **Columns.** Bold rows decide H2. Spread = the larger of V0's and V1's p95 − p50.
+  "Back-to-back" = V0 stage sum ÷ V1 stage sum, from the stage runs, where each variant runs
+  alone. GEMM ms = gemm1 + gemm2 stage medians.
+- **H2 is refuted.** V1 is slower in every row: 0.37–0.77× interleaved, 0.39–0.89×
+  back-to-back. See `docs/moe/HYPOTHESES.md` H2.
+- **V1's time follows padded tiles, not rows** (derived, not profiled). The kernel computes
+  every row of a 64-row tile. For same4, computed rows stay at 256 from T = 1 to T = 64, and
+  V1's GEMM time stays at 4.5–5.4 ms while V0's grows from 1.8 to 4.7 ms. Over computed rows V1
+  runs at 2.4–2.9 TFLOP/s; over real rows at T = 1 that is 0.04 TFLOP/s.
+- **Without padding, V1 is ~80% of cuBLAS.** same4 at T ≥ 256: 2.4 TFLOP/s against
+  3.0–3.1 TFLOP/s for V0's cuBLAS calls (derived, 6·rows·H·I ÷ GEMM stage time).
+- **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 5.7e-6, normwise rel ≤ 1.6e-6 (V0:
+  ≤ 2.0e-6 and ≤ 5.3e-7). V1 vs V0 normwise rel ≤ 1.7e-6 at every T. V1's sequential FMA order
+  differs from cuBLAS's, as expected. In one row (same4, T = 4096) V1 equals V0 bitwise; the
+  likeliest reason is that cuBLAS picks a kernel with the same per-output order there. Not
+  verified.
+- **Measurement caveat (D-MoE-23).** Interleaving three variants made p50s order-sensitive at
+  T = 16–1024: V0's p50 is up to 31% below its back-to-back stage sum, V1's up to 31% above,
+  and V0-oracle is slower than V0 by up to 7.9 ms. At T ≤ 4 and T = 4096 the two methods agree
+  within 3%. In the H1 run (two variants) they agreed within 2% everywhere. The H2 verdict holds
+  under both methods. The V0-oracle numbers here are not a second H1 session.
+- **What this means next.** V1 needs a small-M path that reads each expert's weights once for
+  its few rows, before any further tuning of the large-M tile.
+

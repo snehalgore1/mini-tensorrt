@@ -121,6 +121,43 @@ Pre-registered 2026-12-18, at the V1 checkpoint (D-MoE-22), before V1 has run on
   - Session 1 measured V0's host sync at ~20–28 µs, so nearly all of any V1 gain must come
     from the GEMM itself, not from removing the sync.
 
+- **Verdict: refuted** (V1 session 1, 2026-12-19; approved 2026-12-19). V1 is slower than
+  V0 in all 21 rows, including the four decision rows, by far more than the run-to-run spread.
+  - **Run.** Colab T4 (sm_75, 40 SMs), driver and runtime API 13000 (from the benchmark
+    header; the `nvidia-smi` record was not pasted), sha `fc3e223`. Clocks
+    before: 1590 MHz SM / 5000 MHz memory, 79 °C, 49.9 W; after: 1590 / 5000 MHz, 76 °C, 47.3 W.
+  - **Correctness gate.** `moe_cuda_test` 131 passed, 0 failed at `fc3e223`, including all 39
+    V1 checks. The one compute-sanitizer summary that was pasted reports 0 errors; the other
+    two tools' summaries were not in the paste.
+  - **Decision rows** (speedup = p50(V0) / p50(V1); spread = the larger p95 − p50):
+
+    | Routing | T | V0 p50 (ms) | V1 p50 (ms) | Speedup | Spread (ms) | Needed |
+    |---|---|---|---|---|---|---|
+    | uniform | 64 | 17.10 | 46.05 | 0.37× | 3.19 | ≥ 1.2× |
+    | zipf | 64 | 15.62 | 37.37 | 0.42× | 2.52 | ≥ 1.2× |
+    | uniform | 256 | 26.51 | 47.98 | 0.55× | 1.09 | ≥ 1.2× |
+    | zipf | 256 | 27.41 | 51.83 | 0.53× | 1.67 | ≥ 1.2× |
+
+  - **Robust to the measurement problem found in this run (D-MoE-23).** With three variants
+    interleaved, p50s at T = 16–1024 depend on run order. The back-to-back stage sums give the
+    same verdict: 0.71×, 0.54×, 0.76×, 0.70× for the four rows.
+  - **Against the prediction.**
+    - Middle T, predicted 1.2–1.5×: **wrong**, measured 0.37–0.55× (0.54–0.76× back-to-back).
+    - Small T, predicted 1.0–1.2×: **wrong**, measured 0.39–0.46× at T ≤ 16.
+    - Large T, predicted slower at 0.5–0.9×: **held**, measured 0.68–0.77×.
+  - **Why (derived from stage times and FLOP counts; not profiled).** Two separate causes.
+    - **Padded rows.** A 64-row tile runs all 64 rows' multiply-adds even when the expert owns
+      one row. For same4 the computed rows stay at 256 from T = 1 to T = 64 (4 to 256 real
+      rows), and V1's GEMM time barely moves: 4.47, 4.49, 4.73, 5.40 ms. Over computed rows
+      that is 2.4–2.9 TFLOP/s, so the kernel is busy, mostly on zeros. V0's cuBLAS calls are
+      weight-read-bound at small T and spend no compute on padding.
+    - **A slower inner loop.** Where padding is negligible (T ≥ 256), V1 runs at about
+      2.4 TFLOP/s against cuBLAS's 3.0–3.1, about 80%.
+  - **What the prediction missed.** It assumed small T would stay weight-read-bound for V1 as it
+    is for V0. A fixed 64-row tile turns small per-expert M into a compute problem instead. A
+    grouped MoE GEMM needs a small-M path that reads each expert's weights once for its few
+    rows; tile size has to follow rows per expert.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

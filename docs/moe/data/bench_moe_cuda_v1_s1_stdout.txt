@@ -1,0 +1,151 @@
+1590 MHz, 5000 MHz, 79, 49.94 W
+# device=Tesla T4 sm_75 SMs=40 max_sm_clock_MHz=1590 mem_clock_MHz=5001 bus_bits=256 spec_bw_GBps=320.1 driver=13000 runtime=13000 CUDA_VISIBLE_DEVICES=(unset) sha=fc3e223
+# dims H=2880 I=2880 E=32 k=4 fp32 iters=200 warmup=20 l2_scrub=1
+uniform  T=    1 U= 4 V0        p50=    1.893 ms p95=    1.909 mean=    1.898 cv=0.012 host_enq_p50=   0.419 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.30e-06 norm_rel=4.60e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+uniform  T=    1 U= 4 V0-oracle p50=    1.874 ms p95=    1.888 mean=    1.879 cv=0.018 host_enq_p50=   0.109 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.30e-06 norm_rel=4.60e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+uniform  T=    1 U= 4 V1        p50=    4.442 ms p95=    4.569 mean=    4.473 cv=0.053 host_enq_p50=   0.047 ms  v0==oracle:yes  max_abs=2.62e-06 max_rel=1.74e-05 norm_rel=8.44e-07  vs_v0=9.59e-07  layer=3220 MB used=3411 MB
+uniform  T=    1  V0 - V0-oracle (p50) = 0.019 ms   V0 / V1 (p50) = 0.426x
+  stages V0       : norm=0.017 router=0.017 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.011 gemm1=1.072 bias1_swiglu=0.020 gemm2=0.721 bias2=0.012 combine=0.011 residual=0.005 (ms, median)
+  stages V0-oracle: norm=0.016 router=0.017 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=1.064 bias1_swiglu=0.020 gemm2=0.715 bias2=0.011 combine=0.011 residual=0.005 (ms, median)
+  stages V1       : norm=0.017 router=0.018 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.765 bias1_swiglu=0.021 gemm2=1.647 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+zipf     T=    1 U= 4 V0        p50=    1.899 ms p95=    1.921 mean=    1.902 cv=0.013 host_enq_p50=   0.448 ms  v0==oracle:yes  max_abs=1.67e-06 max_rel=1.03e-05 norm_rel=5.27e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+zipf     T=    1 U= 4 V0-oracle p50=    1.874 ms p95=    1.889 mean=    1.877 cv=0.005 host_enq_p50=   0.147 ms  v0==oracle:yes  max_abs=1.67e-06 max_rel=1.03e-05 norm_rel=5.27e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+zipf     T=    1 U= 4 V1        p50=    4.442 ms p95=    4.573 mean=    4.470 cv=0.024 host_enq_p50=   0.068 ms  v0==oracle:yes  max_abs=4.17e-06 max_rel=2.23e-05 norm_rel=1.32e-06  vs_v0=1.35e-06  layer=3220 MB used=3411 MB
+zipf     T=    1  V0 - V0-oracle (p50) = 0.024 ms   V0 / V1 (p50) = 0.428x
+  stages V0       : norm=0.017 router=0.017 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.014 gemm1=1.072 bias1_swiglu=0.020 gemm2=0.728 bias2=0.012 combine=0.012 residual=0.005 (ms, median)
+  stages V0-oracle: norm=0.017 router=0.017 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=1.063 bias1_swiglu=0.020 gemm2=0.715 bias2=0.011 combine=0.011 residual=0.005 (ms, median)
+  stages V1       : norm=0.017 router=0.018 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.816 bias1_swiglu=0.021 gemm2=1.645 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+same4    T=    1 U= 4 V0        p50=    1.901 ms p95=    1.919 mean=    1.902 cv=0.005 host_enq_p50=   0.419 ms  v0==oracle:yes  max_abs=1.37e-06 max_rel=9.10e-06 norm_rel=3.86e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+same4    T=    1 U= 4 V0-oracle p50=    1.884 ms p95=    1.890 mean=    1.881 cv=0.004 host_enq_p50=   0.109 ms  v0==oracle:yes  max_abs=1.37e-06 max_rel=9.10e-06 norm_rel=3.86e-07  vs_v0=0.00e+00  layer=3220 MB used=3411 MB
+same4    T=    1 U= 4 V1        p50=    4.547 ms p95=    4.581 mean=    4.512 cv=0.015 host_enq_p50=   0.047 ms  v0==oracle:yes  max_abs=3.16e-06 max_rel=2.27e-05 norm_rel=8.90e-07  vs_v0=1.01e-06  layer=3220 MB used=3411 MB
+same4    T=    1  V0 - V0-oracle (p50) = 0.017 ms   V0 / V1 (p50) = 0.418x
+  stages V0       : norm=0.017 router=0.018 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.014 gemm1=1.074 bias1_swiglu=0.020 gemm2=0.726 bias2=0.012 combine=0.012 residual=0.005 (ms, median)
+  stages V0-oracle: norm=0.017 router=0.017 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=1.065 bias1_swiglu=0.020 gemm2=0.720 bias2=0.011 combine=0.011 residual=0.005 (ms, median)
+  stages V1       : norm=0.018 router=0.018 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.820 bias1_swiglu=0.021 gemm2=1.647 bias2=0.012 combine=0.012 residual=0.005 (ms, median)
+uniform  T=    4 U=14 V0        p50=    6.406 ms p95=    6.433 mean=    6.405 cv=0.003 host_enq_p50=   0.625 ms  v0==oracle:yes  max_abs=1.73e-06 max_rel=1.00e-05 norm_rel=5.18e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+uniform  T=    4 U=14 V0-oracle p50=    6.384 ms p95=    6.412 mean=    6.383 cv=0.003 host_enq_p50=   0.319 ms  v0==oracle:yes  max_abs=1.73e-06 max_rel=1.00e-05 norm_rel=5.18e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+uniform  T=    4 U=14 V1        p50=   15.197 ms p95=   15.621 mean=   15.262 cv=0.011 host_enq_p50=   0.066 ms  v0==oracle:yes  max_abs=4.05e-06 max_rel=2.36e-05 norm_rel=1.21e-06  vs_v0=1.29e-06  layer=3221 MB used=3413 MB
+uniform  T=    4  V0 - V0-oracle (p50) = 0.023 ms   V0 / V1 (p50) = 0.422x
+  stages V0       : norm=0.018 router=0.023 topk=0.008 dispatch=0.007 gather=0.007 routing_visible=0.015 gemm1=3.720 bias1_swiglu=0.024 gemm2=2.558 bias2=0.013 combine=0.012 residual=0.006 (ms, median)
+  stages V0-oracle: norm=0.018 router=0.023 topk=0.008 dispatch=0.007 gather=0.007 routing_visible=0.002 gemm1=3.714 bias1_swiglu=0.024 gemm2=2.559 bias2=0.013 combine=0.013 residual=0.006 (ms, median)
+  stages V1       : norm=0.018 router=0.024 topk=0.009 dispatch=0.007 gather=0.007 routing_visible=0.002 gemm1=9.816 bias1_swiglu=0.024 gemm2=5.464 bias2=0.013 combine=0.013 residual=0.006 (ms, median)
+zipf     T=    4 U= 9 V0        p50=    4.043 ms p95=    4.059 mean=    4.038 cv=0.004 host_enq_p50=   0.501 ms  v0==oracle:yes  max_abs=1.19e-06 max_rel=8.51e-06 norm_rel=3.73e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+zipf     T=    4 U= 9 V0-oracle p50=    4.022 ms p95=    4.034 mean=    4.016 cv=0.003 host_enq_p50=   0.184 ms  v0==oracle:yes  max_abs=1.19e-06 max_rel=8.51e-06 norm_rel=3.73e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+zipf     T=    4 U= 9 V1        p50=   10.113 ms p95=   10.294 mean=   10.050 cv=0.015 host_enq_p50=   0.051 ms  v0==oracle:yes  max_abs=4.29e-06 max_rel=2.02e-05 norm_rel=1.34e-06  vs_v0=1.27e-06  layer=3221 MB used=3413 MB
+zipf     T=    4  V0 - V0-oracle (p50) = 0.021 ms   V0 / V1 (p50) = 0.400x
+  stages V0       : norm=0.018 router=0.023 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.013 gemm1=2.410 bias1_swiglu=0.023 gemm2=1.514 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+  stages V0-oracle: norm=0.018 router=0.023 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.398 bias1_swiglu=0.023 gemm2=1.515 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+  stages V1       : norm=0.018 router=0.023 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=6.375 bias1_swiglu=0.023 gemm2=3.494 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+same4    T=    4 U= 4 V0        p50=    1.771 ms p95=    1.784 mean=    1.772 cv=0.004 host_enq_p50=   0.413 ms  v0==oracle:yes  max_abs=1.07e-06 max_rel=6.51e-06 norm_rel=3.39e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+same4    T=    4 U= 4 V0-oracle p50=    1.751 ms p95=    1.760 mean=    1.751 cv=0.003 host_enq_p50=   0.097 ms  v0==oracle:yes  max_abs=1.07e-06 max_rel=6.51e-06 norm_rel=3.39e-07  vs_v0=0.00e+00  layer=3221 MB used=3413 MB
+same4    T=    4 U= 4 V1        p50=    4.586 ms p95=    4.727 mean=    4.599 cv=0.015 host_enq_p50=   0.048 ms  v0==oracle:yes  max_abs=5.01e-06 max_rel=2.05e-05 norm_rel=1.58e-06  vs_v0=1.51e-06  layer=3221 MB used=3413 MB
+same4    T=    4  V0 - V0-oracle (p50) = 0.020 ms   V0 / V1 (p50) = 0.386x
+  stages V0       : norm=0.017 router=0.022 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.013 gemm1=1.089 bias1_swiglu=0.022 gemm2=0.583 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+  stages V0-oracle: norm=0.017 router=0.022 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=1.081 bias1_swiglu=0.022 gemm2=0.582 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+  stages V1       : norm=0.017 router=0.022 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.839 bias1_swiglu=0.022 gemm2=1.653 bias2=0.012 combine=0.012 residual=0.006 (ms, median)
+uniform  T=   16 U=27 V0        p50=   11.591 ms p95=   11.620 mean=   11.590 cv=0.001 host_enq_p50=   0.798 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.84e-06 norm_rel=3.99e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16 U=27 V0-oracle p50=   11.568 ms p95=   11.591 mean=   11.566 cv=0.002 host_enq_p50=   0.471 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.84e-06 norm_rel=3.99e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16 U=27 V1        p50=   27.982 ms p95=   28.318 mean=   27.995 cv=0.009 host_enq_p50=   0.061 ms  v0==oracle:yes  max_abs=4.29e-06 max_rel=3.06e-05 norm_rel=1.20e-06  vs_v0=1.23e-06  layer=3225 MB used=3417 MB
+uniform  T=   16  V0 - V0-oracle (p50) = 0.023 ms   V0 / V1 (p50) = 0.414x
+  stages V0       : norm=0.018 router=0.025 topk=0.009 dispatch=0.006 gather=0.008 routing_visible=0.015 gemm1=7.190 bias1_swiglu=0.030 gemm2=4.276 bias2=0.014 combine=0.013 residual=0.006 (ms, median)
+  stages V0-oracle: norm=0.018 router=0.025 topk=0.009 dispatch=0.007 gather=0.008 routing_visible=0.002 gemm1=7.182 bias1_swiglu=0.029 gemm2=4.278 bias2=0.014 combine=0.012 residual=0.006 (ms, median)
+  stages V1       : norm=0.018 router=0.025 topk=0.009 dispatch=0.007 gather=0.008 routing_visible=0.002 gemm1=18.532 bias1_swiglu=0.029 gemm2=9.639 bias2=0.014 combine=0.013 residual=0.007 (ms, median)
+zipf     T=   16 U=21 V0        p50=    9.484 ms p95=    9.539 mean=    9.491 cv=0.003 host_enq_p50=   0.703 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=8.35e-06 norm_rel=3.97e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16 U=21 V0-oracle p50=    9.458 ms p95=    9.516 mean=    9.463 cv=0.003 host_enq_p50=   0.381 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=8.35e-06 norm_rel=3.97e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16 U=21 V1        p50=   22.384 ms p95=   22.923 mean=   22.453 cv=0.013 host_enq_p50=   0.056 ms  v0==oracle:yes  max_abs=4.65e-06 max_rel=2.49e-05 norm_rel=1.29e-06  vs_v0=1.22e-06  layer=3225 MB used=3417 MB
+zipf     T=   16  V0 - V0-oracle (p50) = 0.026 ms   V0 / V1 (p50) = 0.424x
+  stages V0       : norm=0.020 router=0.027 topk=0.010 dispatch=0.007 gather=0.008 routing_visible=0.013 gemm1=5.972 bias1_swiglu=0.031 gemm2=3.588 bias2=0.014 combine=0.013 residual=0.007 (ms, median)
+  stages V0-oracle: norm=0.020 router=0.027 topk=0.010 dispatch=0.007 gather=0.008 routing_visible=0.002 gemm1=6.003 bias1_swiglu=0.032 gemm2=3.634 bias2=0.014 combine=0.014 residual=0.007 (ms, median)
+  stages V1       : norm=0.018 router=0.025 topk=0.010 dispatch=0.007 gather=0.008 routing_visible=0.002 gemm1=14.574 bias1_swiglu=0.030 gemm2=7.776 bias2=0.014 combine=0.013 residual=0.007 (ms, median)
+same4    T=   16 U= 4 V0        p50=    2.389 ms p95=    2.490 mean=    2.394 cv=0.022 host_enq_p50=   0.445 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.64e-06 norm_rel=3.98e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16 U= 4 V0-oracle p50=    2.366 ms p95=    2.466 mean=    2.374 cv=0.022 host_enq_p50=   0.116 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=9.64e-06 norm_rel=3.98e-07  vs_v0=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16 U= 4 V1        p50=    5.195 ms p95=    5.478 mean=    5.225 cv=0.026 host_enq_p50=   0.048 ms  v0==oracle:yes  max_abs=5.01e-06 max_rel=2.87e-05 norm_rel=1.39e-06  vs_v0=1.33e-06  layer=3225 MB used=3417 MB
+same4    T=   16  V0 - V0-oracle (p50) = 0.023 ms   V0 / V1 (p50) = 0.460x
+  stages V0       : norm=0.020 router=0.029 topk=0.011 dispatch=0.007 gather=0.008 routing_visible=0.015 gemm1=1.785 bias1_swiglu=0.032 gemm2=0.895 bias2=0.014 combine=0.014 residual=0.007 (ms, median)
+  stages V0-oracle: norm=0.020 router=0.029 topk=0.011 dispatch=0.007 gather=0.008 routing_visible=0.003 gemm1=1.776 bias1_swiglu=0.032 gemm2=0.896 bias2=0.015 combine=0.014 residual=0.007 (ms, median)
+  stages V1       : norm=0.018 router=0.025 topk=0.010 dispatch=0.006 gather=0.008 routing_visible=0.002 gemm1=3.003 bias1_swiglu=0.029 gemm2=1.728 bias2=0.013 combine=0.012 residual=0.007 (ms, median)
+uniform  T=   64 U=32 V0        p50=   17.097 ms p95=   17.553 mean=   17.111 cv=0.014 host_enq_p50=   0.948 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=1.04e-05 norm_rel=3.99e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+uniform  T=   64 U=32 V0-oracle p50=   18.305 ms p95=   19.294 mean=   18.362 cv=0.032 host_enq_p50=   0.608 ms  v0==oracle:yes  max_abs=1.43e-06 max_rel=1.04e-05 norm_rel=3.99e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+uniform  T=   64 U=32 V1        p50=   46.055 ms p95=   49.246 mean=   46.375 cv=0.032 host_enq_p50=   0.063 ms  v0==oracle:yes  max_abs=5.72e-06 max_rel=3.07e-05 norm_rel=1.59e-06  vs_v0=1.53e-06  layer=3238 MB used=3434 MB
+uniform  T=   64  V0 - V0-oracle (p50) = -1.208 ms   V0 / V1 (p50) = 0.371x
+  stages V0       : norm=0.027 router=0.040 topk=0.014 dispatch=0.009 gather=0.020 routing_visible=0.014 gemm1=15.255 bias1_swiglu=0.113 gemm2=9.235 bias2=0.033 combine=0.023 residual=0.014 (ms, median)
+  stages V0-oracle: norm=0.026 router=0.041 topk=0.014 dispatch=0.009 gather=0.020 routing_visible=0.002 gemm1=15.276 bias1_swiglu=0.114 gemm2=9.240 bias2=0.034 combine=0.023 residual=0.014 (ms, median)
+  stages V1       : norm=0.022 router=0.027 topk=0.010 dispatch=0.007 gather=0.016 routing_visible=0.002 gemm1=22.897 bias1_swiglu=0.095 gemm2=12.036 bias2=0.028 combine=0.016 residual=0.012 (ms, median)
+zipf     T=   64 U=31 V0        p50=   15.616 ms p95=   15.792 mean=   15.603 cv=0.008 host_enq_p50=   0.903 ms  v0==oracle:yes  max_abs=1.70e-06 max_rel=1.16e-05 norm_rel=4.49e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+zipf     T=   64 U=31 V0-oracle p50=   15.788 ms p95=   16.237 mean=   15.829 cv=0.014 host_enq_p50=   0.568 ms  v0==oracle:yes  max_abs=1.70e-06 max_rel=1.16e-05 norm_rel=4.49e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+zipf     T=   64 U=31 V1        p50=   37.368 ms p95=   39.893 mean=   37.608 cv=0.035 host_enq_p50=   0.061 ms  v0==oracle:yes  max_abs=4.59e-06 max_rel=3.34e-05 norm_rel=1.21e-06  vs_v0=1.20e-06  layer=3238 MB used=3434 MB
+zipf     T=   64  V0 - V0-oracle (p50) = -0.172 ms   V0 / V1 (p50) = 0.418x
+  stages V0       : norm=0.023 router=0.032 topk=0.012 dispatch=0.008 gather=0.017 routing_visible=0.016 gemm1=11.361 bias1_swiglu=0.104 gemm2=6.530 bias2=0.031 combine=0.019 residual=0.012 (ms, median)
+  stages V0-oracle: norm=0.023 router=0.031 topk=0.012 dispatch=0.008 gather=0.016 routing_visible=0.002 gemm1=11.220 bias1_swiglu=0.103 gemm2=6.433 bias2=0.031 combine=0.019 residual=0.012 (ms, median)
+  stages V1       : norm=0.021 router=0.027 topk=0.010 dispatch=0.007 gather=0.016 routing_visible=0.002 gemm1=21.934 bias1_swiglu=0.096 gemm2=11.256 bias2=0.029 combine=0.016 residual=0.012 (ms, median)
+same4    T=   64 U= 4 V0        p50=    4.367 ms p95=    4.555 mean=    4.372 cv=0.026 host_enq_p50=   0.460 ms  v0==oracle:yes  max_abs=1.97e-06 max_rel=1.42e-05 norm_rel=5.33e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+same4    T=   64 U= 4 V0-oracle p50=    4.280 ms p95=    4.532 mean=    4.324 cv=0.026 host_enq_p50=   0.115 ms  v0==oracle:yes  max_abs=1.97e-06 max_rel=1.42e-05 norm_rel=5.33e-07  vs_v0=0.00e+00  layer=3238 MB used=3434 MB
+same4    T=   64 U= 4 V1        p50=    6.650 ms p95=    7.052 mean=    6.727 cv=0.027 host_enq_p50=   0.051 ms  v0==oracle:yes  max_abs=4.89e-06 max_rel=2.71e-05 norm_rel=1.32e-06  vs_v0=1.20e-06  layer=3238 MB used=3434 MB
+same4    T=   64  V0 - V0-oracle (p50) = 0.086 ms   V0 / V1 (p50) = 0.657x
+  stages V0       : norm=0.024 router=0.032 topk=0.012 dispatch=0.008 gather=0.016 routing_visible=0.016 gemm1=3.108 bias1_swiglu=0.104 gemm2=1.612 bias2=0.031 combine=0.018 residual=0.012 (ms, median)
+  stages V0-oracle: norm=0.024 router=0.033 topk=0.012 dispatch=0.008 gather=0.016 routing_visible=0.003 gemm1=3.099 bias1_swiglu=0.104 gemm2=1.612 bias2=0.032 combine=0.018 residual=0.013 (ms, median)
+  stages V1       : norm=0.022 router=0.027 topk=0.010 dispatch=0.008 gather=0.016 routing_visible=0.003 gemm1=3.447 bias1_swiglu=0.095 gemm2=1.952 bias2=0.028 combine=0.015 residual=0.012 (ms, median)
+uniform  T=  256 U=32 V0        p50=   26.508 ms p95=   27.329 mean=   26.465 cv=0.022 host_enq_p50=   1.051 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+uniform  T=  256 U=32 V0-oracle p50=   29.894 ms p95=   30.790 mean=   29.878 cv=0.022 host_enq_p50=   0.607 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+uniform  T=  256 U=32 V1        p50=   47.982 ms p95=   49.070 mean=   47.976 cv=0.017 host_enq_p50=   0.064 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.73e-06  layer=3291 MB used=3491 MB
+uniform  T=  256  V0 - V0-oracle (p50) = -3.386 ms   V0 / V1 (p50) = 0.552x
+  stages V0       : norm=0.045 router=0.051 topk=0.012 dispatch=0.012 gather=0.088 routing_visible=0.014 gemm1=19.782 bias1_swiglu=0.379 gemm2=10.168 bias2=0.113 combine=0.072 residual=0.037 (ms, median)
+  stages V0-oracle: norm=0.044 router=0.051 topk=0.012 dispatch=0.012 gather=0.088 routing_visible=0.002 gemm1=19.776 bias1_swiglu=0.378 gemm2=10.170 bias2=0.113 combine=0.072 residual=0.037 (ms, median)
+  stages V1       : norm=0.041 router=0.044 topk=0.010 dispatch=0.011 gather=0.087 routing_visible=0.003 gemm1=25.964 bias1_swiglu=0.360 gemm2=13.672 bias2=0.109 combine=0.070 residual=0.037 (ms, median)
+zipf     T=  256 U=32 V0        p50=   27.411 ms p95=   28.307 mean=   27.473 cv=0.017 host_enq_p50=   1.046 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+zipf     T=  256 U=32 V0-oracle p50=   30.593 ms p95=   31.915 mean=   30.623 cv=0.025 host_enq_p50=   0.603 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+zipf     T=  256 U=32 V1        p50=   51.826 ms p95=   53.498 mean=   51.802 cv=0.019 host_enq_p50=   0.063 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.44e-06  layer=3291 MB used=3491 MB
+zipf     T=  256  V0 - V0-oracle (p50) = -3.182 ms   V0 / V1 (p50) = 0.529x
+  stages V0       : norm=0.043 router=0.049 topk=0.012 dispatch=0.012 gather=0.090 routing_visible=0.015 gemm1=20.199 bias1_swiglu=0.369 gemm2=10.484 bias2=0.112 combine=0.072 residual=0.037 (ms, median)
+  stages V0-oracle: norm=0.043 router=0.049 topk=0.012 dispatch=0.012 gather=0.090 routing_visible=0.003 gemm1=20.306 bias1_swiglu=0.370 gemm2=10.701 bias2=0.111 combine=0.072 residual=0.037 (ms, median)
+  stages V1       : norm=0.041 router=0.043 topk=0.010 dispatch=0.010 gather=0.090 routing_visible=0.002 gemm1=29.247 bias1_swiglu=0.354 gemm2=15.086 bias2=0.108 combine=0.070 residual=0.036 (ms, median)
+same4    T=  256 U= 4 V0        p50=   15.985 ms p95=   16.232 mean=   15.970 cv=0.016 host_enq_p50=   0.599 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+same4    T=  256 U= 4 V0-oracle p50=   15.864 ms p95=   16.312 mean=   15.872 cv=0.019 host_enq_p50=   0.135 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3291 MB used=3491 MB
+same4    T=  256 U= 4 V1        p50=   25.031 ms p95=   25.754 mean=   25.053 cv=0.016 host_enq_p50=   0.060 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.60e-06  layer=3291 MB used=3491 MB
+same4    T=  256  V0 - V0-oracle (p50) = 0.120 ms   V0 / V1 (p50) = 0.639x
+  stages V0       : norm=0.044 router=0.049 topk=0.012 dispatch=0.012 gather=0.100 routing_visible=0.018 gemm1=10.779 bias1_swiglu=0.375 gemm2=5.719 bias2=0.117 combine=0.073 residual=0.037 (ms, median)
+  stages V0-oracle: norm=0.044 router=0.049 topk=0.012 dispatch=0.012 gather=0.100 routing_visible=0.003 gemm1=10.752 bias1_swiglu=0.375 gemm2=5.719 bias2=0.117 combine=0.073 residual=0.037 (ms, median)
+  stages V1       : norm=0.041 router=0.043 topk=0.010 dispatch=0.011 gather=0.100 routing_visible=0.002 gemm1=13.530 bias1_swiglu=0.358 gemm2=7.487 bias2=0.108 combine=0.072 residual=0.037 (ms, median)
+uniform  T= 1024 U=32 V0        p50=   81.711 ms p95=   82.711 mean=   81.662 cv=0.008 host_enq_p50=   1.608 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+uniform  T= 1024 U=32 V0-oracle p50=   86.831 ms p95=   87.980 mean=   86.777 cv=0.008 host_enq_p50=   0.686 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+uniform  T= 1024 U=32 V1        p50=  109.020 ms p95=  109.960 mean=  108.993 cv=0.006 host_enq_p50=   0.082 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.33e-06  layer=3503 MB used=3700 MB
+uniform  T= 1024  V0 - V0-oracle (p50) = -5.120 ms   V0 / V1 (p50) = 0.750x
+  stages V0       : norm=0.143 router=0.143 topk=0.023 dispatch=0.026 gather=0.384 routing_visible=0.015 gemm1=54.770 bias1_swiglu=1.459 gemm2=28.332 bias2=0.434 combine=0.258 residual=0.137 (ms, median)
+  stages V0-oracle: norm=0.143 router=0.142 topk=0.023 dispatch=0.026 gather=0.385 routing_visible=0.002 gemm1=54.397 bias1_swiglu=1.458 gemm2=28.326 bias2=0.434 combine=0.258 residual=0.137 (ms, median)
+  stages V1       : norm=0.135 router=0.133 topk=0.019 dispatch=0.023 gather=0.384 routing_visible=0.003 gemm1=65.499 bias1_swiglu=1.399 gemm2=33.755 bias2=0.424 combine=0.256 residual=0.136 (ms, median)
+zipf     T= 1024 U=32 V0        p50=   76.467 ms p95=   78.109 mean=   76.386 cv=0.014 host_enq_p50=   1.600 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+zipf     T= 1024 U=32 V0-oracle p50=   80.754 ms p95=   81.938 mean=   80.603 cv=0.011 host_enq_p50=   0.677 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+zipf     T= 1024 U=32 V1        p50=  108.726 ms p95=  109.439 mean=  108.648 cv=0.004 host_enq_p50=   0.076 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.66e-06  layer=3503 MB used=3700 MB
+zipf     T= 1024  V0 - V0-oracle (p50) = -4.287 ms   V0 / V1 (p50) = 0.703x
+  stages V0       : norm=0.141 router=0.140 topk=0.022 dispatch=0.025 gather=0.389 routing_visible=0.015 gemm1=50.943 bias1_swiglu=1.436 gemm2=26.275 bias2=0.428 combine=0.257 residual=0.137 (ms, median)
+  stages V0-oracle: norm=0.141 router=0.140 topk=0.022 dispatch=0.025 gather=0.389 routing_visible=0.003 gemm1=50.946 bias1_swiglu=1.436 gemm2=26.282 bias2=0.429 combine=0.257 residual=0.137 (ms, median)
+  stages V1       : norm=0.136 router=0.133 topk=0.020 dispatch=0.023 gather=0.389 routing_visible=0.003 gemm1=66.955 bias1_swiglu=1.399 gemm2=34.253 bias2=0.424 combine=0.256 residual=0.136 (ms, median)
+same4    T= 1024 U= 4 V0        p50=   64.459 ms p95=   65.450 mean=   64.437 cv=0.012 host_enq_p50=   1.099 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+same4    T= 1024 U= 4 V0-oracle p50=   72.380 ms p95=   72.534 mean=   72.099 cv=0.007 host_enq_p50=   0.150 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=3503 MB used=3700 MB
+same4    T= 1024 U= 4 V1        p50=   95.455 ms p95=   96.213 mean=   95.458 cv=0.005 host_enq_p50=   0.070 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.54e-06  layer=3503 MB used=3700 MB
+same4    T= 1024  V0 - V0-oracle (p50) = -7.922 ms   V0 / V1 (p50) = 0.675x
+  stages V0       : norm=0.146 router=0.146 topk=0.023 dispatch=0.027 gather=0.395 routing_visible=0.016 gemm1=44.497 bias1_swiglu=1.471 gemm2=24.003 bias2=0.432 combine=0.259 residual=0.137 (ms, median)
+  stages V0-oracle: norm=0.145 router=0.146 topk=0.023 dispatch=0.027 gather=0.395 routing_visible=0.002 gemm1=44.528 bias1_swiglu=1.472 gemm2=24.006 bias2=0.432 combine=0.258 residual=0.137 (ms, median)
+  stages V1       : norm=0.136 router=0.132 topk=0.019 dispatch=0.023 gather=0.395 routing_visible=0.002 gemm1=55.505 bias1_swiglu=1.403 gemm2=29.190 bias2=0.424 combine=0.256 residual=0.136 (ms, median)
+uniform  T= 4096 U=32 V0        p50=  271.219 ms p95=  274.103 mean=  271.206 cv=0.006 host_enq_p50=   3.640 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+uniform  T= 4096 U=32 V0-oracle p50=  274.070 ms p95=  277.097 mean=  274.261 cv=0.006 host_enq_p50=   0.697 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+uniform  T= 4096 U=32 V1        p50=  383.182 ms p95=  385.143 mean=  383.148 cv=0.003 host_enq_p50=   0.077 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.57e-06  layer=4353 MB used=4550 MB
+uniform  T= 4096  V0 - V0-oracle (p50) = -2.851 ms   V0 / V1 (p50) = 0.708x
+  stages V0       : norm=0.549 router=0.482 topk=0.055 dispatch=0.098 gather=1.568 routing_visible=0.018 gemm1=171.201 bias1_swiglu=5.609 gemm2=92.345 bias2=1.697 combine=0.988 residual=0.545 (ms, median)
+  stages V0-oracle: norm=0.547 router=0.481 topk=0.055 dispatch=0.096 gather=1.567 routing_visible=0.003 gemm1=170.569 bias1_swiglu=5.608 gemm2=92.297 bias2=1.696 combine=0.987 residual=0.545 (ms, median)
+  stages V1       : norm=0.528 router=0.468 topk=0.050 dispatch=0.091 gather=1.569 routing_visible=0.003 gemm1=243.477 bias1_swiglu=5.565 gemm2=123.923 bias2=1.683 combine=0.985 residual=0.544 (ms, median)
+zipf     T= 4096 U=32 V0        p50=  287.928 ms p95=  290.929 mean=  287.681 cv=0.008 host_enq_p50=   3.672 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+zipf     T= 4096 U=32 V0-oracle p50=  291.657 ms p95=  295.076 mean=  291.856 cv=0.008 host_enq_p50=   0.739 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+zipf     T= 4096 U=32 V1        p50=  380.259 ms p95=  384.297 mean=  380.623 cv=0.006 host_enq_p50=   0.080 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=1.51e-06  layer=4353 MB used=4550 MB
+zipf     T= 4096  V0 - V0-oracle (p50) = -3.729 ms   V0 / V1 (p50) = 0.757x
+  stages V0       : norm=0.559 router=0.493 topk=0.057 dispatch=0.100 gather=1.567 routing_visible=0.016 gemm1=186.787 bias1_swiglu=5.735 gemm2=95.653 bias2=1.706 combine=0.991 residual=0.546 (ms, median)
+  stages V0-oracle: norm=0.559 router=0.493 topk=0.057 dispatch=0.101 gather=1.567 routing_visible=0.003 gemm1=186.666 bias1_swiglu=5.737 gemm2=96.022 bias2=1.707 combine=0.991 residual=0.546 (ms, median)
+  stages V1       : norm=0.528 router=0.469 topk=0.050 dispatch=0.092 gather=1.569 routing_visible=0.003 gemm1=243.090 bias1_swiglu=5.584 gemm2=124.341 bias2=1.682 combine=0.985 residual=0.544 (ms, median)
+same4    T= 4096 U= 4 V0        p50=  276.721 ms p95=  278.788 mean=  276.501 cv=0.005 host_enq_p50=   3.068 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+same4    T= 4096 U= 4 V0-oracle p50=  283.436 ms p95=  285.221 mean=  283.559 cv=0.004 host_enq_p50=   0.154 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+same4    T= 4096 U= 4 V1        p50=  359.569 ms p95=  362.742 mean=  359.793 cv=0.005 host_enq_p50=   0.077 ms  v0==oracle:yes  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_v0=0.00e+00  layer=4353 MB used=4550 MB
+same4    T= 4096  V0 - V0-oracle (p50) = -6.715 ms   V0 / V1 (p50) = 0.770x
+  stages V0       : norm=0.563 router=0.500 topk=0.059 dispatch=0.102 gather=1.565 routing_visible=0.017 gemm1=178.311 bias1_swiglu=5.841 gemm2=92.189 bias2=1.707 combine=0.990 residual=0.546 (ms, median)
+  stages V0-oracle: norm=0.563 router=0.500 topk=0.059 dispatch=0.102 gather=1.565 routing_visible=0.002 gemm1=178.274 bias1_swiglu=5.841 gemm2=91.693 bias2=1.708 combine=0.991 residual=0.546 (ms, median)
+  stages V1       : norm=0.511 router=0.461 topk=0.045 dispatch=0.086 gather=1.567 routing_visible=0.002 gemm1=226.798 bias1_swiglu=5.562 gemm2=111.266 bias2=1.670 combine=0.981 residual=0.543 (ms, median)
+1590 MHz, 5000 MHz, 76, 47.31 W

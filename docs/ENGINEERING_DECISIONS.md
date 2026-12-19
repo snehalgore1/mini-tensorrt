@@ -347,3 +347,25 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   each launch; two runs bitwise equal. On the goldens: the grouped GEMM on each case's golden
   stage inputs, and the whole layer in V1 (out, forced routing, 10 repeated runs bitwise).
 - **Hypothesis.** H2 in `docs/moe/HYPOTHESES.md`, pre-registered before any V1 data.
+
+### D-MoE-23 · V1 measured: padded tiles, and three-way interleaving is order-sensitive
+- **Result.** H2 refuted (HYPOTHESES.md, RESULTS.md "V1 vs V0"). V1 is 0.37–0.77× V0.
+- **Cause 1: the 64-row tile computes padding.** At small per-expert M the kernel does
+  64 / m_e times the necessary multiply-adds. It is compute-bound on zeros where cuBLAS is
+  weight-read-bound. Evidence: same4 V1 GEMM time is flat (4.5–5.4 ms) while computed rows are
+  constant (256) and real rows grow 64×. Derived from stage times, not profiled.
+- **Cause 2: the inner loop reaches ~80% of cuBLAS** at large M (2.4 vs 3.0–3.1 TFLOP/s).
+- **Measurement finding.** With V0, V0-oracle and V1 interleaved, p50 and the back-to-back
+  stage sums disagree by up to 31% at T = 16–1024 (V0 faster interleaved, V1 slower), and
+  V0-oracle comes out slower than V0. The two-variant H1 run agreed within 2%. The cause is
+  not established; the likeliest candidates are clock or power-state carry-over between
+  variants of very different length on the power-capped T4. Consequences:
+  - The H2 verdict is reported under both methods; it holds under both.
+  - This run is not used for H1.
+  - **Proposed for later comparisons:** interleave exactly two variants per run (V0 vs the
+    candidate), and keep reporting the back-to-back stage sums as a cross-check. That needs a
+    `--variants` option in `bench_moe_cuda`; not implemented yet.
+- **Next step (proposed, not started).** A small-M path for V1: for experts with few rows, a
+  kernel that streams each weight column slab once and applies it to all of the expert's rows,
+  instead of a 64-row tile. It must keep V1's properties (offsets read on the device, no sync,
+  bitwise repeatable) and gets its own hypothesis before it runs.
