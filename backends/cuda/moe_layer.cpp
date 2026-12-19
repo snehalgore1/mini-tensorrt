@@ -118,7 +118,12 @@ MoELayerCuda::~MoELayerCuda() {
 }
 
 void MoELayerCuda::set_input(const float* x_host) {
-  ML_CK(cudaMemcpy(b_.x, x_host, sizeof(float) * d_.T * d_.H, cudaMemcpyHostToDevice));
+  // Ordered on stream_ and waited for: a plain pageable cudaMemcpy goes through the legacy
+  // default stream, which the non-blocking stream_ does not wait for (D-MoE-21). Setup only,
+  // never inside a timed region.
+  ML_CK(cudaMemcpyAsync(b_.x, x_host, sizeof(float) * d_.T * d_.H, cudaMemcpyHostToDevice,
+                        stream_));
+  ML_CK(cudaStreamSynchronize(stream_));
   oracle_ready_ = false;  // in model-routing mode the routing may have changed
 }
 
@@ -130,8 +135,12 @@ void MoELayerCuda::set_forced_routing(const int* idx_host, const float* w_host) 
       std::abort();
     }
   }
-  ML_CK(cudaMemcpy(b_.idx_forced, idx_host, n * sizeof(int), cudaMemcpyHostToDevice));
-  ML_CK(cudaMemcpy(b_.w_forced, w_host, n * sizeof(float), cudaMemcpyHostToDevice));
+  // Same stream ordering as set_input (D-MoE-21).
+  ML_CK(cudaMemcpyAsync(b_.idx_forced, idx_host, n * sizeof(int), cudaMemcpyHostToDevice,
+                        stream_));
+  ML_CK(cudaMemcpyAsync(b_.w_forced, w_host, n * sizeof(float), cudaMemcpyHostToDevice,
+                        stream_));
+  ML_CK(cudaStreamSynchronize(stream_));
   forced_ = true;
   oracle_ready_ = false;
 }

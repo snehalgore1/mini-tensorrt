@@ -40,4 +40,28 @@ inline std::vector<float> layer_term_magnitude(const std::string& c) {
   return mag;
 }
 
+// The same rule for ONE expert GEMM (+bias) stage on expert-sorted rows (D-MoE-21):
+//   mag[r,c] = |b[e,c]| + sum_i |in[r,i]| |wT[e,i,c]|,   e = the expert whose segment
+//   offsets[e] <= r < offsets[e+1] holds row r.  in is [rows, K], wT is [E, K, N], b is [E, N].
+// Used for the per-stage gemm1 (K=H, N=2I) and gemm2 (K=I, N=H) checks: a |ref|-relative
+// gate reports cuBLAS-vs-PyTorch summation-order noise as a violation when terms cancel.
+inline std::vector<float> expert_gemm_term_magnitude(const std::vector<float>& in,
+                                                     const std::vector<float>& wT,
+                                                     const std::vector<float>& b,
+                                                     const std::vector<int>& offsets,
+                                                     int64_t K, int64_t N) {
+  const int64_t E = static_cast<int64_t>(offsets.size()) - 1;
+  const int64_t rows = offsets.back();
+  std::vector<float> mag(static_cast<size_t>(rows * N));
+  for (int64_t e = 0; e < E; ++e)
+    for (int64_t r = offsets[e]; r < offsets[e + 1]; ++r)
+      for (int64_t col = 0; col < N; ++col) {
+        double acc = std::abs(b[e * N + col]);
+        for (int64_t i = 0; i < K; ++i)
+          acc += std::abs(in[r * K + i]) * std::abs(wT[(e * K + i) * N + col]);
+        mag[static_cast<size_t>(r * N + col)] = static_cast<float>(acc);
+      }
+  return mag;
+}
+
 }  // namespace mtrt::testing

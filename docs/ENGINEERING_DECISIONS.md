@@ -277,3 +277,36 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Colab-specific limits.** Free-tier host RAM is about 12–13 GB, and the benchmark peaks at
   about 6.5 GB on the host. The CPU cross-check is slower (2 x86 cores). Sessions can
   disconnect.
+
+### D-MoE-21 · First T4 test run: a stream-ordering race in the test, and the GEMM-stage gate
+- **What happened.** The first real run of `moe_cuda_test` (Colab T4, CUDA 13.0, sha 18f24a9)
+  reported 90 passed, 2 failed. Under each compute-sanitizer tool it reported 91 passed,
+  1 failed, with 0 sanitizer errors. Neither failure is in a kernel the layer uses.
+- **Failure 1: `topk idx == CPU kernel (tie-heavy)`, 512 of 2048 rows bad.**
+  - **Cause: a race in the test harness.** `dnew` poisons outputs with `cudaMemset`, and `up`
+    uploads with a pageable `cudaMemcpy`. Both are ordered on the legacy default stream, which
+    the test's `cudaStreamNonBlocking` stream does not wait for. `cudaMemset` is asynchronous,
+    so the poison could land after the kernel wrote its result.
+  - **Evidence.** 512 bad rows is exactly one whole output buffer (T = 512). A lane-by-lane
+    host emulation of `topk_softmax_k` on the same inputs (same `mt19937` seed) matches the
+    CPU kernel on all 2048 rows. The check passed under the sanitizers, which serialize work
+    and so remove the race.
+  - **Fix.** `up` and `dnew` wait with `cudaDeviceSynchronize()` before returning.
+    `MoELayerCuda::set_input` and `set_forced_routing` had the same latent pattern (pageable
+    `cudaMemcpy`, then work on the non-blocking stream). They now use `cudaMemcpyAsync` on the
+    layer's stream plus one `cudaStreamSynchronize`. Both are setup calls, outside every timed
+    region, so the timed path and its sync audit (D-MoE-17) are unchanged.
+- **Failure 2: `clamp: gemm2+bias y_sorted`, `tol_used` = 1.104.**
+  - **Cause: the gate, not the GEMM.** max abs 1.2e-4 on a stage whose terms are ~585 is FP32
+    summation-order noise between cuBLAS and PyTorch. The per-stage checks used `mag = |ref|`,
+    which D-MoE-10 already showed misreports exactly this case. The whole-layer clamp check,
+    which uses the term-magnitude gate, passes.
+  - **Decision.** The two expert GEMM stages (gemm1+bias, gemm2+bias) now use the
+    term-magnitude gate: `mag[r,c] = |b[e,c]| + Σ_i |in[r,i]|·|W[e,i,c]|`
+    (`expert_gemm_term_magnitude` in `tests/support/moe_tolerance.h`). `rtol` and `atol` are
+    unchanged. Every other per-stage check keeps `mag = |ref|`.
+  - **Why this does not hide bugs.** A wrong expert or a wrong column gives errors on the order
+    of `mag` itself, ~10⁵× the budget, the same argument as D-MoE-10.
+- **Effect on timing.** None. The benchmark binary's kernels and timed path are unchanged, and
+  its own checks passed at 20B dims (V0 == V0-oracle bitwise, CPU cross-check up to T = 64).
+  The timing results still count only after `moe_cuda_test` passes on the T4 with these fixes.

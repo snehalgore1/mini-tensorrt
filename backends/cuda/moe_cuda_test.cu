@@ -2,7 +2,8 @@
 //
 //   1. Per-kernel goldens: each GPU kernel gets its stage's GOLDEN inputs, for all 5 MoE cases.
 //      Index outputs (idx, src, inv, offsets) and t_sorted (a pure copy) must be EXACT;
-//      float outputs use the combined tolerance with max abs / max rel reported (D-MoE-10).
+//      float outputs use the combined tolerance with max abs / max rel reported (D-MoE-10);
+//      the two expert GEMM stages use the term-magnitude gate (D-MoE-21).
 //   2. Dispatch vs the CPU MoEDispatch kernel, EXACT, on random routings (uniform, same-4,
 //      T = 1 .. 4096, E = 8 / 32 / 128, Tk not a multiple of the block size), with the device
 //      outputs poisoned (0xFF) before every launch so an unwritten slot cannot hide.
@@ -64,6 +65,9 @@ Tv* up(const std::vector<Tv>& h) {
   Tv* d = nullptr;
   CK(cudaMalloc(&d, std::max<size_t>(h.size(), 1) * sizeof(Tv)));
   CK(cudaMemcpy(d, h.data(), h.size() * sizeof(Tv), cudaMemcpyHostToDevice));
+  // A pageable H2D cudaMemcpy may return before its DMA lands, and it is ordered only on the
+  // legacy default stream, which the non-blocking test stream does not wait for (D-MoE-21).
+  CK(cudaDeviceSynchronize());
   return d;
 }
 template <class Tv>
@@ -71,6 +75,9 @@ Tv* dnew(size_t n) {
   Tv* d = nullptr;
   CK(cudaMalloc(&d, std::max<size_t>(n, 1) * sizeof(Tv)));
   CK(cudaMemset(d, 0xFF, std::max<size_t>(n, 1) * sizeof(Tv)));  // poisoned
+  // cudaMemset is asynchronous and runs on the legacy default stream; without this wait the
+  // poison could land AFTER a kernel on the non-blocking stream wrote its result (D-MoE-21).
+  CK(cudaDeviceSynchronize());
   return d;
 }
 template <class Tv>
@@ -197,9 +204,16 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   expect_exact(p + "dispatch inv", down(dinv, Tk), GI(c, "inv"));
   expect_exact(p + "dispatch offsets", down(doff, E + 1), offg);
   expect_exact(p + "gather t_sorted (bitwise)", down(dts, (size_t)Tk * H), GF(c, "t_sorted"));
-  expect_close(p + "gemm1+bias h", down(dh, (size_t)Tk * 2 * I), GF(c, "h"));
+  // Expert GEMMs: term-magnitude gate on the golden inputs (D-MoE-21), as the layer check.
+  const std::vector<float> mag_h =
+      expert_gemm_term_magnitude(GF(c, "t_sorted"), w1t.data, GF(c, "b1"), offg, H, 2 * I);
+  const std::vector<float> mag_y =
+      expert_gemm_term_magnitude(GF(c, "a"), w2t.data, GF(c, "b2"), offg, I, H);
+  expect_close(p + "gemm1+bias h (term-magnitude gate)", down(dh, (size_t)Tk * 2 * I),
+               GF(c, "h"), mag_h.data());
   expect_close(p + "swiglu a", down(da, (size_t)Tk * I), GF(c, "a"));
-  expect_close(p + "gemm2+bias y_sorted", down(dy, (size_t)Tk * H), GF(c, "y_sorted"));
+  expect_close(p + "gemm2+bias y_sorted (term-magnitude gate)", down(dy, (size_t)Tk * H),
+               GF(c, "y_sorted"), mag_y.data());
   expect_close(p + "combine moe", down(dm, (size_t)T * H), GF(c, "moe"));
   expect_close(p + "residual out", down(dout, (size_t)T * H), GF(c, "out"));
 

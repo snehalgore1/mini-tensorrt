@@ -189,7 +189,9 @@ magnitude more than the summation-order differences above.
     elements with `|ref| ≥ atol/rtol = 0.1`. Below that floor the atol term dominates, and a
     relative error against a near-zero value is meaningless, so those elements are only
     counted.
-  - **Per-stage checks** use `mag = |ref|`.
+  - **Per-stage checks** use `mag = |ref|`, except the two expert GEMM stages (gemm1+bias,
+    gemm2+bias), which use their own term magnitude `|b| + Σ|in|·|W|` (D-MoE-21: the clamp
+    case's gemm2 tripped the `|ref|` gate on cuBLAS summation-order noise).
   - **Whole-layer checks** use `mag` = the summed magnitude of the terms that produced each
     output: `|x| + Σ_s w·(|a|·|W2| + |b2|)`.
     - FP32 summation error scales with Σ|term|, and it does not shrink when the terms cancel.
