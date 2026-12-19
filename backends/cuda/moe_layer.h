@@ -17,9 +17,12 @@
 //              routing host-visible (D2H + sync + the GPU idling while the host waits). It is a
 //              measurement device, not a deployable path: it is only valid while the routing is
 //              unchanged since prepare_oracle().
-//   V1         sync-free (D-MoE-22): the same kernels as V0 except the expert GEMMs, which are
-//              one moe::grouped_gemm launch per projection that reads offsets ON THE DEVICE.
-//              No D2H copy, no synchronize; the whole layer is enqueued without waiting.
+//   V1         sync-free (D-MoE-22, D-MoE-24): the same kernels as V0 except the expert GEMMs,
+//              which are moe::grouped_gemm_hybrid: experts with <= 32 rows go to a
+//              weight-streaming kernel, larger ones to the 64x128 tiled kernel; both read
+//              offsets ON THE DEVICE. No D2H copy, no synchronize.
+//   V1-tiled   ablation: V1 with the tiled kernel for every expert (moe::grouped_gemm, the
+//              kernel H2 measured).
 //
 // Routing source: by default dispatch consumes the router's own top-k output. For the study,
 // set_forced_routing() uploads synthetic (idx, w) once; the router and top-k STILL run every
@@ -49,7 +52,7 @@ struct MoEWeightsHost {
   const float* b2;          // [E, H]
 };
 
-enum class MoEVariant { kV0, kV0Oracle, kV1 };
+enum class MoEVariant { kV0, kV0Oracle, kV1, kV1Tiled };
 const char* variant_name(MoEVariant v);
 
 // Stage boundaries for the instrumented (H5) runs. Events are recorded on the layer stream

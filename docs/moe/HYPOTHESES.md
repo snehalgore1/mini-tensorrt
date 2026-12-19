@@ -158,6 +158,40 @@ Pre-registered 2026-12-18, at the V1 checkpoint (D-MoE-22), before V1 has run on
     grouped MoE GEMM needs a small-M path that reads each expert's weights once for its few
     rows; tile size has to follow rows per expert.
 
+## H2b: a small-M path makes V1 faster than V0 at small T
+
+Pre-registered 2026-12-19, at the small-M checkpoint (D-MoE-24), before the small-M kernel has
+run on a GPU. Named H2b, not H3, because H3–H5 are reserved for other questions.
+
+- **Claim.** V1 with the small-M path (experts with ≤ 32 rows go to a weight-streaming kernel
+  that reads each weight once for all of the expert's rows; larger experts stay on the 64×128
+  tiled kernel) is faster than V0 at T ≤ 16.
+- **Why it could hold (from H2's run).** The H2 kernel lost at small T because a 64-row tile
+  computes padding: same4 V1 GEMM time stayed at 4.5–5.4 ms for T = 1–64. Without padding, the
+  GEMMs at small T are weight reads, where V0's cuBLAS calls reach 59–76% of the 320 GB/s spec
+  (session 1, derived).
+- **Experiment.** `bench_moe_cuda --variants V0,V1` (exactly two variants interleaved, D-MoE-23)
+  over the usual grid (T ∈ {1, 4, 16, 64, 256, 1024, 4096} × uniform / zipf s=1.2 / same4),
+  200 iterations, CUDA-event p50 / p95, L2 scrubbed, with the stage breakdown. Run only after
+  `moe_cuda_test` passes on the T4 with the small-M checks. A second run,
+  `--variants V1-tiled,V1`, attributes the change to the small-M path; it does not decide H2b.
+- **Measured quantity.** Speedup = p50(V0) / p50(V1).
+- **Decision rule (approved 2026-12-19).**
+  - H2b is **supported** if the speedup is ≥ 1.1× in **all 9 rows** at T ∈ {1, 4, 16}, and in
+    each of them Δ = p50(V0) − p50(V1) is larger than the spread (the larger of the two
+    variants' p95 − p50).
+  - It is **refuted** otherwise.
+  - Rows at T ≥ 64 are reported in full but do not decide H2b. The back-to-back stage sums are
+    reported as a cross-check, as in H2.
+- **My prediction (estimate, made before any data).**
+  - **T ≤ 16: 1.1–1.3×, H2b supported.** Weight reads at ~80–85% of spec against V0's 59–76%.
+  - **T = 64, uniform / zipf (~8 rows per expert): 1.1–1.3×.** Same argument.
+  - **T = 256 (~32 rows per expert, at the threshold): about 1.0×.**
+  - **T ≥ 1024: still slower, ~0.7–0.8×.** Every expert is large and stays on the tiled kernel,
+    which ran at ~80% of cuBLAS.
+  - **Risk to the prediction.** If the streaming kernel cannot keep enough loads in flight, it
+    may reach only V0's 59–76%, and the speedup at T ≤ 16 would be ~1.0×.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

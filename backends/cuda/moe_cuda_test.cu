@@ -10,10 +10,12 @@
 //   3. Top-k vs the CPU MoETopK kernel on tie-heavy integer logits: idx EXACT.
 //   4. Whole layer, V0 and V0-oracle: out vs golden (term-magnitude gate), V0 == V0-oracle
 //      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing.
-//   5. V1 grouped GEMM (D-MoE-22) vs a host double reference on random segmentations (empty
-//      experts, tile-crossing segments, K tail, partial column tiles, Tk = 1, E = 128, GPT-OSS
-//      T = 1 shapes), output poisoned, two runs bitwise equal. V1 is also checked on the
-//      golden stage inputs (1.) and as a whole layer (4.).
+//   5. Both V1 expert GEMMs -- tiled (V1-tiled, D-MoE-22) and hybrid with the small-M path
+//      (V1, D-MoE-24) -- vs a host double reference on random segmentations (empty experts,
+//      tile-crossing segments, small-M threshold edges m = 1/8/9/32/33, small and large experts
+//      in one call, K tail, partial column tiles, Tk = 1, E = 128, GPT-OSS shapes), output
+//      poisoned, two runs bitwise equal. Both are also checked on the golden stage inputs (1.)
+//      and as whole layers (4.).
 //
 // Run: ./build/backends/cuda/moe_cuda_test   (exit 0 = all pass). Also under compute-sanitizer.
 
@@ -192,7 +194,9 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
       gm::sgemm_rowmajor(cb, dag + (size_t)offg[e] * I, dw2 + (size_t)e * I * H,
                          dy + (size_t)offg[e] * H, offg[e + 1] - offg[e], H, I);
   gm::add_expert_bias(dy, db2, didxg, dsrcg, Tk, H, s);
-  // V1: the grouped GEMM on the same golden inputs, offsets read on the device (D-MoE-22)
+  // V1-tiled and V1 (hybrid): the grouped GEMMs on the same golden inputs, offsets read on the
+  // device (D-MoE-22, D-MoE-24). The golden cases have few rows per expert, so the hybrid runs
+  // them all through the small-M kernel.
   int* doffg = up(offg);
   float* dh1 = dnew<float>((size_t)Tk * 2 * I);
   gm::grouped_gemm(dtsg, dw1, dh1, doffg, Tk, E, H, 2 * I, s);
@@ -200,6 +204,12 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   float* dy1 = dnew<float>((size_t)Tk * H);
   gm::grouped_gemm(dag, dw2, dy1, doffg, Tk, E, I, H, s);
   gm::add_expert_bias(dy1, db2, didxg, dsrcg, Tk, H, s);
+  float* dh2 = dnew<float>((size_t)Tk * 2 * I);
+  gm::grouped_gemm_hybrid(dtsg, dw1, dh2, doffg, Tk, E, H, 2 * I, s);
+  gm::add_expert_bias(dh2, db1, didxg, dsrcg, Tk, 2 * I, s);
+  float* dy2 = dnew<float>((size_t)Tk * H);
+  gm::grouped_gemm_hybrid(dag, dw2, dy2, doffg, Tk, E, I, H, s);
+  gm::add_expert_bias(dy2, db2, didxg, dsrcg, Tk, H, s);
   // combine(golden y_sorted, inv, w) and residual
   float* dyg = up(GF(c, "y_sorted")); int* dinvg = up(GI(c, "inv")); float* dwg = up(GF(c, "w"));
   float* dm = dnew<float>((size_t)T * H);
@@ -226,9 +236,13 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   expect_close(p + "swiglu a", down(da, (size_t)Tk * I), GF(c, "a"));
   expect_close(p + "gemm2+bias y_sorted (term-magnitude gate)", down(dy, (size_t)Tk * H),
                GF(c, "y_sorted"), mag_y.data());
-  expect_close(p + "V1 grouped gemm1+bias h (term gate)", down(dh1, (size_t)Tk * 2 * I),
+  expect_close(p + "V1-tiled gemm1+bias h (term gate)", down(dh1, (size_t)Tk * 2 * I),
                GF(c, "h"), mag_h.data());
-  expect_close(p + "V1 grouped gemm2+bias y_sorted (term gate)", down(dy1, (size_t)Tk * H),
+  expect_close(p + "V1-tiled gemm2+bias y_sorted (term gate)", down(dy1, (size_t)Tk * H),
+               GF(c, "y_sorted"), mag_y.data());
+  expect_close(p + "V1 hybrid gemm1+bias h (term gate)", down(dh2, (size_t)Tk * 2 * I),
+               GF(c, "h"), mag_h.data());
+  expect_close(p + "V1 hybrid gemm2+bias y_sorted (term gate)", down(dy2, (size_t)Tk * H),
                GF(c, "y_sorted"), mag_y.data());
   expect_close(p + "combine moe", down(dm, (size_t)T * H), GF(c, "moe"));
   expect_close(p + "residual out", down(dout, (size_t)T * H), GF(c, "out"));
@@ -236,7 +250,7 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   for (void* q : std::vector<void*>{dx, dscale, dt, dtg, dgw, dgb, dlog, dlg, dw, didx, didxg,
                                     dsrc, dinv, doff, dsrcg, dts, dtsg, dw1, db1, dh, dhg, da,
                                     dag, dw2, db2, dy, dyg, dinvg, dwg, dm, dmg, dout,
-                                    doffg, dh1, dy1})
+                                    doffg, dh1, dy1, dh2, dy2})
     CK(cudaFree(q));
 }
 
@@ -363,6 +377,14 @@ void layer_case(const std::string& c) {
     same1 = layer.download_f(layer.buffers().out, n) == out_v1;
   }
   report(c + ": V1 10 repeated runs bitwise identical", same1);
+  layer.enqueue(cuda::MoEVariant::kV1Tiled);
+  CK(cudaStreamSynchronize(layer.stream()));
+  const auto out_v1t = layer.download_f(layer.buffers().out, n);
+  expect_close(c + ": layer V1-tiled out (term-magnitude gate)", out_v1t, ref, mag.data());
+  layer.enqueue(cuda::MoEVariant::kV1Tiled);
+  CK(cudaStreamSynchronize(layer.stream()));
+  report(c + ": V1-tiled repeat bitwise identical",
+         layer.download_f(layer.buffers().out, n) == out_v1t);
 
   // Forced routing = the golden routing must reproduce the same output.
   const auto gi = GI(c, "idx");
@@ -406,19 +428,26 @@ void grouped_case(const std::string& name, const std::vector<int>& sizes, int K,
       expert_gemm_term_magnitude(A, W, std::vector<float>((size_t)E * N, 0.f), off, K, N);
 
   float* dA = up(A); float* dW = up(W); int* dOff = up(off);
-  float* dC = dnew<float>((size_t)Tk * N);  // poisoned: an unwritten row fails the check
-  gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
-  CK(cudaStreamSynchronize(s));
-  const auto got = down(dC, (size_t)Tk * N);
   char dims[96];
   std::snprintf(dims, sizeof(dims), " [E=%d Tk=%d K=%d N=%d]", E, Tk, K, N);
-  expect_close("V1 gemm " + name + dims, got, ref, mag.data());
-  CK(cudaMemset(dC, 0xFF, (size_t)Tk * N * sizeof(float)));
-  CK(cudaDeviceSynchronize());  // poison lands before the second run (D-MoE-21)
-  gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
-  CK(cudaStreamSynchronize(s));
-  report("V1 gemm " + name + " bitwise repeatable", down(dC, (size_t)Tk * N) == got);
-  CK(cudaFree(dA)); CK(cudaFree(dW)); CK(cudaFree(dOff)); CK(cudaFree(dC));
+  for (int hybrid = 0; hybrid < 2; ++hybrid) {
+    const std::string tag = hybrid ? "V1 hybrid " : "V1-tiled ";
+    auto run = [&](float* dC) {
+      if (hybrid) gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s);
+      else gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
+      CK(cudaStreamSynchronize(s));
+    };
+    float* dC = dnew<float>((size_t)Tk * N);  // poisoned: an unwritten row fails the check
+    run(dC);
+    const auto got = down(dC, (size_t)Tk * N);
+    expect_close(tag + name + dims, got, ref, mag.data());
+    CK(cudaMemset(dC, 0xFF, (size_t)Tk * N * sizeof(float)));
+    CK(cudaDeviceSynchronize());  // poison lands before the second run (D-MoE-21)
+    run(dC);
+    report(tag + name + " bitwise repeatable", down(dC, (size_t)Tk * N) == got);
+    CK(cudaFree(dC));
+  }
+  CK(cudaFree(dA)); CK(cudaFree(dW)); CK(cudaFree(dOff));
 }
 
 void grouped_vs_reference(cudaStream_t s) {
@@ -444,6 +473,13 @@ void grouped_vs_reference(cudaStream_t s) {
   // GPT-OSS dims, 256 rows skewed (tile-crossing, a 1-row expert, partial last tiles).
   const std::vector<int> t64{100, 64, 0, 1, 91, 0};
   grouped_case("GPT-OSS 256 rows, 4 experts gemm2", t64, 2880, 2880, rng, s);
+  // Small-M threshold edges (32) and the 8-row pass size, small and large experts in one call.
+  grouped_case("threshold edges 1,8,9,32,33 + large", {1, 8, 9, 0, 32, 33, 100, 7}, 388, 300,
+               rng, s);
+  // A K tail inside the small-M kernel's 256-wide K tile, and a partial column slab.
+  grouped_case("small-M K tail", {3, 0, 17}, 260, 132, rng, s);
+  // GPT-OSS dims at the threshold: 32 rows (small-M, 4 passes) next to 33 rows (tiled).
+  grouped_case("GPT-OSS 32 and 33 rows gemm2", {32, 0, 33}, 2880, 2880, rng, s);
 }
 
 }  // namespace

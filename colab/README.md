@@ -152,8 +152,9 @@ day. Paste every output block back; only pasted outputs go into the docs.
 
 ## MoE study, V1 (sync-free grouped GEMM, H2)
 
-V1 is in the same binaries as V0. `moe_cuda_test` now also checks V1, and `bench_moe_cuda` times
-V0, V0-oracle and V1 interleaved, so this is the same runbook with a new CSV name. H2 is
+V1 is in the same binaries as V0. *Superseded:* this section is the H2 run at `fc3e223`. Since
+D-MoE-24 the benchmark runs only the variants named in `--variants` (default `V0,V0-oracle`), so
+reproducing it needs `--variants V0,V0-oracle,V1-tiled` (V1 is now the hybrid). H2 is
 pre-registered in `docs/moe/HYPOTHESES.md`; its timing counts only after step 3 passes.
 
 Run blocks **1, 2, 3 and the sanitizers** from the section above unchanged. Step 3 must still
@@ -174,3 +175,45 @@ end with `0 failed`; the new checks have `V1` in their names. Then:
 
 Paste the whole output of 3, the sanitizers, and 4b (the stdout, not only the CSV: the stage
 breakdown is only in the stdout).
+
+## MoE study, V1 small-M path (H2b)
+
+V1 now sends experts with ≤ 32 rows to a weight-streaming kernel (D-MoE-24); `V1-tiled` is the
+H2 kernel, kept for comparison. Each benchmark run interleaves **exactly two** variants
+(D-MoE-23). H2b is pre-registered in `docs/moe/HYPOTHESES.md`.
+
+Run blocks **1, 2, 3 and the sanitizers** from the Milestone 1B section unchanged. Step 3 must
+end with `0 failed`; the new checks have `V1 hybrid` or `V1-tiled` in their names. Then:
+
+```bash
+# 4a. Smoke benchmark (seconds): two variants per row and a "V0 / V1 (p50)" line
+!./build/backends/cuda/bench_moe_cuda --variants V0,V1 --T 1,64 --iters 20 --warmup 5
+```
+
+```bash
+# 4b. H2b: V0 vs V1 (decides H2b), with the stage breakdown
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!./build/backends/cuda/bench_moe_cuda --variants V0,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_v1sm.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```bash
+# 4c. Attribution: V1-tiled vs V1 (does not decide H2b)
+!./build/backends/cuda/bench_moe_cuda --variants V1-tiled,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_v1sm_attr.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```python
+# 5. Download both CSVs (/content is wiped on disconnect)
+from google.colab import files
+files.download('/content/bench_moe_cuda_v1sm.csv')
+files.download('/content/bench_moe_cuda_v1sm_attr.csv')
+```
+
+Paste the full output of 1, 3, the three sanitizer summaries, 4b and 4c. The stage breakdown is
+only in the stdout.
+
+Optional, same session: H1's second session is the default variant pair, so it is the H1
+command unchanged:
+`!./build/backends/cuda/bench_moe_cuda --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_v0_s2.csv`
+

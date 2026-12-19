@@ -369,3 +369,29 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   kernel that streams each weight column slab once and applies it to all of the expert's rows,
   instead of a 64-row tile. It must keep V1's properties (offsets read on the device, no sync,
   bitwise repeatable) and gets its own hypothesis before it runs.
+
+### D-MoE-24 · V1 small-M path: weight streaming for experts with few rows (approved 2026-12-19)
+- **Why.** H2 showed the 64-row tile computes padding at small per-expert M (D-MoE-23).
+- **What changes.** V1's expert GEMM becomes two launches on the layer stream, still with no
+  host sync:
+  - `moe::small_m_gemm`: one block per (expert, 128-column slab). Blocks whose expert has 0 or
+    more than `kSmallM` = 32 rows exit at once. Each warp reads its own 32-row eighth of
+    every 256-wide K tile; each lane reads 4 columns of W as one float4 and keeps 8 rows × 4
+    columns of accumulators, so each weight is read once per 8 rows (at most 4 passes). A rows
+    are staged in shared memory per K tile. The 8 warps' partial sums are added in shared
+    memory in a fixed order, so results are bitwise repeatable.
+  - `moe::grouped_gemm` (the H2 tiled kernel) with a skip threshold: experts with ≤ 32 rows own
+    no tiles. Its grid bound is unchanged.
+  - Each block decides from `offsets` on the device which kernel serves its expert.
+- **The threshold (32) is an estimate.** At m = 16 the tiled kernel does 4× the necessary
+  multiply-adds, while the streaming kernel stays weight-read-bound; the modelled crossover is
+  24–32 rows. Sweeping it is a later, separately measured commit.
+- **Ablation variant.** `V1-tiled` keeps the H2 kernel for every expert, so
+  `--variants V1-tiled,V1` isolates the small-M path.
+- **Benchmark.** `bench_moe_cuda --variants` interleaves exactly the named variants (D-MoE-23).
+  The default is `V0,V0-oracle`, the H1 protocol, so H1's second session runs with the same
+  command as its first.
+- **Tests.** Threshold edges (m = 1, 8, 9, 32, 33), small and large experts in one call, K
+  tails, partial column slabs, GPT-OSS shapes; output poisoned before each launch; two runs
+  bitwise equal; both V1 variants on the goldens and as whole layers.
+- **Hypothesis.** H2b in `docs/moe/HYPOTHESES.md`, pre-registered before any data.

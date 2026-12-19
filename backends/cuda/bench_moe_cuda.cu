@@ -4,8 +4,11 @@
 //   ./build/backends/cuda/bench_moe_cuda [--T 1,4,16,64,256,1024,4096]
 //       [--routing uniform,zipf,same4] [--iters 200] [--warmup 20] [--stages]
 //       [--check-max-T 64] [--no-scrub] [--sha <git sha>] [--csv path]
+//       [--variants V0,V0-oracle]   (any of V0, V0-oracle, V1, V1-tiled; first = reference)
 //
-// Variants: V0, V0-oracle and V1 (moe_layer.h). For every (routing, T):
+// Variants (moe_layer.h): only those named in --variants are run and interleaved. Compare
+// exactly two per run: interleaving three made p50 order-sensitive (D-MoE-23). The default,
+// V0,V0-oracle, is the H1 protocol. For every (routing, T):
 //   - routing is FORCED from one synthetic generator, so all variants see identical expert
 //     segments (the router and top-k still run and are timed)
 //   - timing: CUDA events around one enqueue() on the layer stream; the host waits for the
@@ -14,7 +17,8 @@
 //   - p50 / p95 / mean / CV over --iters, after --warmup
 //   - host time spent inside enqueue() (for V0 this includes the blocking sync), as weak
 //     supporting evidence only
-//   - correctness on every row: V0 == V0-oracle bitwise, and V1 vs V0 (normwise rel, any T);
+//   - correctness on every row: V0 == V0-oracle bitwise (when both run), and every variant vs
+//     the first one listed (normwise rel, any T);
 //     for T <= --check-max-T also each variant vs the CPU kernels on the same forced routing
 //     (max abs / max rel / normwise rel)
 //   - --stages: extra instrumented runs with an event after each stage (H5 breakdown)
@@ -176,6 +180,7 @@ int main(int argc, char** argv) {
   int iters = 200, warmup = 20, check_max_T = 64;
   bool stages = false, scrub = true;
   std::string sha = "unknown", csv_path;
+  std::vector<MoEVariant> variants = {MoEVariant::kV0, MoEVariant::kV0Oracle};  // H1 protocol
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto next = [&] { return std::string(argv[++i]); };
@@ -188,7 +193,21 @@ int main(int argc, char** argv) {
     else if (a == "--no-scrub") scrub = false;
     else if (a == "--sha") sha = next();
     else if (a == "--csv") csv_path = next();
+    else if (a == "--variants") {
+      variants.clear();
+      for (const auto& name : split(next())) {
+        if (name == "V0") variants.push_back(MoEVariant::kV0);
+        else if (name == "V0-oracle") variants.push_back(MoEVariant::kV0Oracle);
+        else if (name == "V1") variants.push_back(MoEVariant::kV1);
+        else if (name == "V1-tiled") variants.push_back(MoEVariant::kV1Tiled);
+        else { std::fprintf(stderr, "unknown variant %s\n", name.c_str()); return 2; }
+      }
+      if (variants.empty()) { std::fprintf(stderr, "--variants is empty\n"); return 2; }
+    }
   }
+
+  std::string vnames;
+  for (MoEVariant v : variants) vnames += (vnames.empty() ? "" : ",") + std::string(cuda::variant_name(v));
 
   // ---- environment header -------------------------------------------------------------------
   int dev = 0, drv = 0, rt = 0, sm_clk = 0, mem_clk = 0, bus = 0, sms = 0;
@@ -206,17 +225,17 @@ int main(int argc, char** argv) {
   std::snprintf(header, sizeof(header),
                 "# device=%s sm_%d%d SMs=%d max_sm_clock_MHz=%d mem_clock_MHz=%d bus_bits=%d "
                 "spec_bw_GBps=%.1f driver=%d runtime=%d CUDA_VISIBLE_DEVICES=%s sha=%s\n"
-                "# dims H=%d I=%d E=%d k=%d fp32 iters=%d warmup=%d l2_scrub=%d\n",
+                "# dims H=%d I=%d E=%d k=%d fp32 iters=%d warmup=%d l2_scrub=%d variants=%s\n",
                 prop.name, prop.major, prop.minor, sms, sm_clk / 1000, mem_clk / 1000, bus,
                 2.0 * mem_clk * 1e3 * (bus / 8.0) / 1e9, drv, rt, vis ? vis : "(unset)",
-                sha.c_str(), H, I, E, K_TOP, iters, warmup, scrub ? 1 : 0);
+                sha.c_str(), H, I, E, K_TOP, iters, warmup, scrub ? 1 : 0, vnames.c_str());
   std::printf("%s", header);
   FILE* csv = csv_path.empty() ? nullptr : std::fopen(csv_path.c_str(), "w");
   if (csv) {
     std::fputs(header, csv);
     std::fputs("routing,T,experts_touched,variant,p50_ms,p95_ms,mean_ms,cv,host_enqueue_p50_ms,"
                "v0_eq_oracle,max_abs,max_rel,normwise_rel,layer_device_MB,used_device_MB,"
-               "vs_v0_normwise_rel\n", csv);
+               "vs_ref_normwise_rel\n", csv);
   }
 
   // ---- weights (host, runtime layout), generated once ----------------------------------------
@@ -235,8 +254,12 @@ int main(int argc, char** argv) {
   void* scrub_buf = nullptr;
   const size_t kScrub = 64u << 20;  // > T4's 4 MB L2
   BK(cudaMalloc(&scrub_buf, kScrub));
-  constexpr int kNV = 3;
-  const MoEVariant variants[kNV] = {MoEVariant::kV0, MoEVariant::kV0Oracle, MoEVariant::kV1};
+  const int kNV = static_cast<int>(variants.size());
+  int i_v0 = -1, i_or = -1;
+  for (int vi = 0; vi < kNV; ++vi) {
+    if (variants[vi] == MoEVariant::kV0) i_v0 = vi;
+    if (variants[vi] == MoEVariant::kV0Oracle) i_or = vi;
+  }
 
   for (const int T : Ts) {
     size_t free0 = 0, total = 0;
@@ -272,9 +295,9 @@ int main(int argc, char** argv) {
         BK(cudaStreamSynchronize(layer.stream()));
         outs[vi] = layer.download_f(layer.buffers().out, (int64_t)T * H);
       }
-      const bool eq = outs[1] == outs[0];
-      // normwise rel of each variant vs V0 (V1's GEMM sums in a different order than cuBLAS)
-      double vs_v0[kNV];
+      const int eq = (i_v0 >= 0 && i_or >= 0) ? (outs[i_or] == outs[i_v0] ? 1 : 0) : -1;
+      // normwise rel of each variant vs the first listed (the V1 GEMMs sum in a different order)
+      std::vector<double> vs_v0(kNV);
       for (int vi = 0; vi < kNV; ++vi) {
         double d = 0, r = 0;
         for (size_t i = 0; i < outs[0].size(); ++i) {
@@ -283,10 +306,7 @@ int main(int argc, char** argv) {
         }
         vs_v0[vi] = d / r;
       }
-      double max_abs[kNV], max_rel[kNV], norm_rel[kNV];
-      std::fill(max_abs, max_abs + kNV, -1.0);
-      std::fill(max_rel, max_rel + kNV, -1.0);
-      std::fill(norm_rel, norm_rel + kNV, -1.0);
+      std::vector<double> max_abs(kNV, -1.0), max_rel(kNV, -1.0), norm_rel(kNV, -1.0);
       if (T <= check_max_T) {
         const auto ref = cpu_reference(T, x, idx, wv, Wmap);
         for (int vi = 0; vi < kNV; ++vi) {
@@ -304,7 +324,7 @@ int main(int argc, char** argv) {
       }
 
       // timing, interleaved
-      std::vector<double> ms[kNV], host[kNV];
+      std::vector<std::vector<double>> ms(kNV), host(kNV);
       for (int it = 0; it < warmup + iters; ++it) {
         for (int vi = 0; vi < kNV; ++vi) {
           if (scrub) BK(cudaMemsetAsync(scrub_buf, it & 0xff, kScrub, layer.stream()));
@@ -325,21 +345,25 @@ int main(int argc, char** argv) {
       for (int vi = 0; vi < kNV; ++vi) {
         std::printf("%-8s T=%5d U=%2d %-9s p50=%9.3f ms p95=%9.3f mean=%9.3f cv=%.3f "
                     "host_enq_p50=%8.3f ms  v0==oracle:%s  max_abs=%.2e max_rel=%.2e norm_rel=%.2e"
-                    "  vs_v0=%.2e  layer=%.0f MB used=%.0f MB\n",
+                    "  vs_ref=%.2e  layer=%.0f MB used=%.0f MB\n",
                     routing.c_str(), T, U, cuda::variant_name(variants[vi]), pct(ms[vi], 0.5),
                     pct(ms[vi], 0.95), mean(ms[vi]), cv(ms[vi]), pct(host[vi], 0.5),
-                    eq ? "yes" : "NO", max_abs[vi], max_rel[vi], norm_rel[vi], vs_v0[vi], layer_mb,
+                    eq < 0 ? "n/a" : (eq ? "yes" : "NO"), max_abs[vi], max_rel[vi], norm_rel[vi], vs_v0[vi], layer_mb,
                     used_mb);
         if (csv)
           std::fprintf(csv,
                        "%s,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3e,%.3e,%.3e,%.1f,%.1f,%.3e\n",
                        routing.c_str(), T, U, cuda::variant_name(variants[vi]), pct(ms[vi], 0.5),
-                       pct(ms[vi], 0.95), mean(ms[vi]), cv(ms[vi]), pct(host[vi], 0.5), eq ? 1 : 0,
+                       pct(ms[vi], 0.95), mean(ms[vi]), cv(ms[vi]), pct(host[vi], 0.5), eq,
                        max_abs[vi], max_rel[vi], norm_rel[vi], layer_mb, used_mb, vs_v0[vi]);
       }
-      std::printf("%-8s T=%5d  V0 - V0-oracle (p50) = %.3f ms   V0 / V1 (p50) = %.3fx\n",
-                  routing.c_str(), T, pct(ms[0], 0.5) - pct(ms[1], 0.5),
-                  pct(ms[0], 0.5) / pct(ms[2], 0.5));
+      std::printf("%-8s T=%5d ", routing.c_str(), T);
+      if (i_v0 >= 0 && i_or >= 0)
+        std::printf(" V0 - V0-oracle (p50) = %.3f ms ", pct(ms[i_v0], 0.5) - pct(ms[i_or], 0.5));
+      for (int vi = 1; vi < kNV; ++vi)
+        std::printf("  %s / %s (p50) = %.3fx", cuda::variant_name(variants[0]),
+                    cuda::variant_name(variants[vi]), pct(ms[0], 0.5) / pct(ms[vi], 0.5));
+      std::printf("\n");
 
       if (stages) {  // instrumented runs: median duration of each stage
         for (int vi = 0; vi < kNV; ++vi) {

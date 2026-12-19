@@ -39,6 +39,7 @@ const char* variant_name(MoEVariant v) {
     case MoEVariant::kV0: return "V0";
     case MoEVariant::kV0Oracle: return "V0-oracle";
     case MoEVariant::kV1: return "V1";
+    case MoEVariant::kV1Tiled: return "V1-tiled";
   }
   return "?";
 }
@@ -175,8 +176,8 @@ void MoELayerCuda::expert_gemms(const int* host_off, const float* A, const float
 //   V0:        kernel launches + cuBLAS (async on stream_), cudaEventRecord (optional),
 //              ONE cudaMemcpyAsync D2H (offsets, pinned) + ONE cudaStreamSynchronize.
 //   V0-oracle: kernel launches + cuBLAS + cudaEventRecord only. No copy, no sync.
-//   V1:        kernel launches + the router's cuBLAS call + cudaEventRecord only. No copy, no
-//              sync; the expert GEMMs read offsets on the device (D-MoE-22).
+//   V1, V1-tiled: kernel launches + the router's cuBLAS call + cudaEventRecord only. No copy,
+//              no sync; the expert GEMMs read offsets on the device (D-MoE-22, D-MoE-24).
 // No cudaMalloc/cudaFree, no synchronous cudaMemcpy, no legacy default stream (stream_ is
 // non-blocking; cuBLAS is bound to it and has a fixed workspace).
 void MoELayerCuda::enqueue(MoEVariant v, cudaEvent_t* ev) {
@@ -217,6 +218,8 @@ void MoELayerCuda::enqueue(MoEVariant v, cudaEvent_t* ev) {
   // The only place the variants differ after this point (D-MoE-22).
   auto gemm = [&](const float* A, const float* W, float* C, int K, int N) {
     if (v == MoEVariant::kV1)
+      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s);
+    else if (v == MoEVariant::kV1Tiled)
       moe::grouped_gemm(A, W, C, b_.offsets, Tk, E, K, N, s);
     else
       expert_gemms(off, A, W, C, K, N);

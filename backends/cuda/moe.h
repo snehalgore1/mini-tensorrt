@@ -60,6 +60,13 @@ void add(const float* a, const float* b, float* out, int n, cudaStream_t s);
 void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
                   int K, int N, cudaStream_t s);
 
+// V1 with the small-M path (D-MoE-24): the same contract as grouped_gemm, as two launches that
+// each read offsets on the device. Experts with 1..32 rows go to a weight-streaming kernel that
+// reads each weight once per 8 rows; larger experts go to grouped_gemm's tiled kernel. No host
+// copy, no sync, bitwise repeatable.
+void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
+                         int E, int K, int N, cudaStream_t s);
+
 // Row-major C[M,N] = A[M,K] @ B[K,N] with cuBLAS. The handle must already be bound to the
 // intended stream (cublasSetStream) and given a fixed workspace (cublasSetWorkspace) so that
 // cuBLAS never allocates in a timed path. Aborts on error.

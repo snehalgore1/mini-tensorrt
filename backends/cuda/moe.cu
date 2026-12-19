@@ -231,7 +231,7 @@ constexpr int kGMaxE = 128;
 
 __global__ void __launch_bounds__(kGThreads)
 grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* __restrict__ C,
-               const int* __restrict__ offsets, int E, int K, int N) {
+               const int* __restrict__ offsets, int E, int K, int N, int skip_m) {
   __shared__ int s_off[kGMaxE + 1];
   __shared__ int s_e, s_row0, s_row1;
   __shared__ __align__(16) float As[2][kGBK][kGBM + kGPadA];  // A tile, transposed (k-major)
@@ -241,11 +241,12 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
   for (int i = tid; i <= E; i += kGThreads) s_off[i] = offsets[i];
   __syncthreads();
   if (tid == 0) {
-    // Walk the experts' row tiles in order: slot -> (expert, first row). Empty experts own none.
+    // Walk the experts' row tiles in order: slot -> (expert, first row). Empty experts, and
+    // experts with <= skip_m rows (served by small_m_gemm_k, D-MoE-24), own none.
     int slot = blockIdx.y, e_hit = -1, r0 = 0, r1 = 0;
     for (int e = 0; e < E; ++e) {
       const int lo = s_off[e], m = s_off[e + 1] - lo;
-      const int nt = (m + kGBM - 1) / kGBM;
+      const int nt = m <= skip_m ? 0 : (m + kGBM - 1) / kGBM;
       if (slot < nt) { e_hit = e; r0 = lo + slot * kGBM; r1 = s_off[e + 1]; break; }
       slot -= nt;
     }
@@ -338,6 +339,101 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
   }
 }
 
+// ---- V1 small-M path (D-MoE-24) -------------------------------------------------------------
+// One block per (128-column slab, expert); only experts with 1..kSmallM rows do work. The
+// expert's rows are processed kSR at a time. Per pass, K is walked in tiles of kSKT: the block
+// stages the kSR A rows of the tile in shared memory, then warp w handles tile rows
+// [w*32, w*32+32): each lane reads 4 columns of W as one float4 per k and updates kSR x 4
+// accumulators, so every weight is read once per pass. The 8 warps' partial sums are then
+// added in a fixed order through shared memory (bitwise repeatable).
+constexpr int kSmallM = 32;   // experts with <= kSmallM rows take this path
+constexpr int kSR = 8;        // rows per pass
+constexpr int kSCols = 128;   // columns per block (32 lanes x float4)
+constexpr int kSWarps = 8;
+constexpr int kSThreads = kSWarps * 32;
+constexpr int kSKT = kSWarps * 32;  // K tile: 32 k per warp
+
+__global__ void __launch_bounds__(kSThreads)
+small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* __restrict__ C,
+               const int* __restrict__ offsets, int K, int N) {
+  const int e = blockIdx.y;
+  const int lo = offsets[e], m = offsets[e + 1] - lo;
+  if (m == 0 || m > kSmallM) return;  // uniform across the block
+
+  __shared__ __align__(16) float As[kSR][kSKT];
+  __shared__ __align__(16) float red[kSWarps][kSR][kSCols];
+  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+  const int n0 = blockIdx.x * kSCols;
+  const int col = n0 + lane * 4;
+  const bool col_ok = col < N;  // N % 4 == 0: a float4 is all in or all out
+  const float* We = W + static_cast<size_t>(e) * K * N;
+  const float4 z = make_float4(0.f, 0.f, 0.f, 0.f);
+
+  for (int rc = 0; rc < m; rc += kSR) {
+    const int rows = min(kSR, m - rc);
+    const int row_base = lo + rc;
+    float acc[kSR][4];
+#pragma unroll
+    for (int i = 0; i < kSR; ++i)
+#pragma unroll
+      for (int j = 0; j < 4; ++j) acc[i][j] = 0.f;
+
+    for (int k0 = 0; k0 < K; k0 += kSKT) {
+      // Stage A[rows, k0 .. k0+kSKT) (zero past the rows and past K): kSR*kSKT/4 float4s.
+#pragma unroll
+      for (int p = 0; p < (kSR * kSKT / 4) / kSThreads; ++p) {
+        const int q = tid + p * kSThreads;
+        const int i = q / (kSKT / 4), kk = (q % (kSKT / 4)) * 4;
+        const int k = k0 + kk;
+        const float4 v =
+            (i < rows && k < K)
+                ? *reinterpret_cast<const float4*>(A + static_cast<size_t>(row_base + i) * K + k)
+                : z;
+        *reinterpret_cast<float4*>(&As[i][kk]) = v;
+      }
+      __syncthreads();
+      const int kw = warp * 32;
+#pragma unroll 4
+      for (int t = 0; t < 32; ++t) {
+        const int k = k0 + kw + t;
+        if (k >= K) break;  // warp-uniform
+        const float4 w = col_ok
+            ? *reinterpret_cast<const float4*>(We + static_cast<size_t>(k) * N + col)
+            : z;
+#pragma unroll
+        for (int i = 0; i < kSR; ++i) {
+          const float a = As[i][kw + t];  // same address across the warp: broadcast
+          acc[i][0] = fmaf(a, w.x, acc[i][0]);
+          acc[i][1] = fmaf(a, w.y, acc[i][1]);
+          acc[i][2] = fmaf(a, w.z, acc[i][2]);
+          acc[i][3] = fmaf(a, w.w, acc[i][3]);
+        }
+      }
+      __syncthreads();  // As is overwritten by the next tile
+    }
+
+    // Cross-warp reduction in a fixed order: thread -> (row tid/32, columns (tid%32)*4 .. +3).
+#pragma unroll
+    for (int i = 0; i < kSR; ++i)
+      *reinterpret_cast<float4*>(&red[warp][i][lane * 4]) =
+          make_float4(acc[i][0], acc[i][1], acc[i][2], acc[i][3]);
+    __syncthreads();
+    {
+      const int i = tid >> 5, c4 = (tid & 31) * 4;
+      float4 sum = *reinterpret_cast<const float4*>(&red[0][i][c4]);
+#pragma unroll
+      for (int w = 1; w < kSWarps; ++w) {
+        const float4 v = *reinterpret_cast<const float4*>(&red[w][i][c4]);
+        sum.x += v.x; sum.y += v.y; sum.z += v.z; sum.w += v.w;
+      }
+      const int c = n0 + c4;
+      if (i < rows && c < N)
+        *reinterpret_cast<float4*>(C + static_cast<size_t>(row_base + i) * N + c) = sum;
+    }
+    __syncthreads();  // red is reused by the next pass
+  }
+}
+
 }  // namespace
 
 void rmsnorm(const float* x, const float* scale, float* t, int T, int H, float eps,
@@ -406,14 +502,20 @@ void add(const float* a, const float* b, float* out, int n, cudaStream_t s) {
   MOE_CK(cudaGetLastError());
 }
 
-void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
-                  int K, int N, cudaStream_t s) {
-  if (Tk == 0) return;
+namespace {
+
+void check_grouped_args(int K, int N, int E, const char* who) {
   if (K % 4 != 0 || N % 4 != 0 || E < 1 || E > kGMaxE || K <= 0 || N <= 0) {
-    std::fprintf(stderr, "moe::grouped_gemm: needs K%%4==0, N%%4==0, 1<=E<=%d (K=%d N=%d E=%d)\n",
-                 kGMaxE, K, N, E);
+    std::fprintf(stderr, "%s: needs K%%4==0, N%%4==0, 1<=E<=%d (K=%d N=%d E=%d)\n", who, kGMaxE,
+                 K, N, E);
     std::abort();
   }
+}
+
+void launch_tiled(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
+                  int K, int N, int skip_m, cudaStream_t s) {
+  if (Tk == 0) return;
+  check_grouped_args(K, N, E, "moe::grouped_gemm");
   // Upper bound on sum_e ceil(m_e / BM): each non-empty expert adds at most one partial tile.
   const long long slots = (Tk + kGBM - 1) / kGBM + std::min(E, Tk);
   if (slots > 65535) {
@@ -421,8 +523,26 @@ void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, 
     std::abort();
   }
   const dim3 grid((N + kGBN - 1) / kGBN, static_cast<unsigned>(slots));
-  grouped_gemm_k<<<grid, kGThreads, 0, s>>>(A, W, C, offsets, E, K, N);
+  grouped_gemm_k<<<grid, kGThreads, 0, s>>>(A, W, C, offsets, E, K, N, skip_m);
   MOE_CK(cudaGetLastError());
+}
+
+}  // namespace
+
+void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
+                  int K, int N, cudaStream_t s) {
+  launch_tiled(A, W, C, offsets, Tk, E, K, N, /*skip_m=*/0, s);
+}
+
+void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
+                         int E, int K, int N, cudaStream_t s) {
+  if (Tk == 0) return;
+  check_grouped_args(K, N, E, "moe::grouped_gemm_hybrid");
+  // Small experts first, then the tiled kernel for the rest; both read offsets on the device.
+  const dim3 grid((N + kSCols - 1) / kSCols, static_cast<unsigned>(E));
+  small_m_gemm_k<<<grid, kSThreads, 0, s>>>(A, W, C, offsets, K, N);
+  MOE_CK(cudaGetLastError());
+  launch_tiled(A, W, C, offsets, Tk, E, K, N, /*skip_m=*/kSmallM, s);
 }
 
 // cuBLAS is column-major: computing the column-major product of the same buffers with
