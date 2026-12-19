@@ -46,7 +46,46 @@ The verdict is added only after the measured outputs are pasted. It is presented
   - A refuted H1 is a real result: "for a 20B-dim MoE layer on a T4, removing the host sync is
     not where the time is."
 
-**Verdict:** pending. The data comes from the T4 run in `colab/README.md` ("MoE study" §4) or, equivalently, `kaggle/README.md` §4.
+**Verdict: refuted** (session 1; decision rule approved; T = 1 rows are not resolved, see below).
+
+- **Run.** Colab T4 (sm_75), driver 580.82.07, CUDA 13.0, sha `18f24a9`, 200 timed iterations
+  after 20 warm-up, L2 scrubbed. Raw data: `docs/moe/data/bench_moe_cuda_v0_s1.csv` and the
+  stage breakdown in `docs/moe/data/bench_moe_cuda_v0_s1_stdout.txt`.
+- **Correctness gate.** `moe_cuda_test` passed 92/92 on the T4 at `ee4b9c4`. That commit fixed
+  two test-side problems found by the first run (D-MoE-21); the kernels and the timed path are
+  the same as at `18f24a9`.
+
+| Routing | T | Experts touched | V0 p50 (ms) | V0-oracle p50 (ms) | Δ (µs) | Share Δ / V0 | Spread (µs) | Resolved? |
+|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.770 | 1.747 | 22.9 | 1.29% | 326 | no |
+| zipf | 1 | 4 | 1.768 | 1.749 | 19.2 | 1.09% | 327 | no |
+| same4 | 1 | 4 | 1.777 | 1.749 | 28.1 | 1.58% | 325 | no |
+| uniform | 4 | 14 | 5.923 | 5.902 | 20.5 | 0.35% | 18 | yes |
+| zipf | 4 | 9 | 3.791 | 3.769 | 21.2 | 0.56% | 117 | no |
+| same4 | 4 | 4 | 1.696 | 1.675 | 20.3 | 1.20% | 260 | no |
+| uniform | 16 | 27 | 11.028 | 11.005 | 23.5 | 0.21% | 24 | no |
+| zipf | 16 | 21 | 8.869 | 8.849 | 19.7 | 0.22% | 16 | yes |
+| same4 | 16 | 4 | 2.092 | 2.066 | 26.1 | 1.25% | 26 | yes |
+
+Spread = p95 − p50 of V0-oracle. The share column is shown for every row, but per the rule
+only resolved rows (Δ > spread) count toward the verdict.
+
+- **Why refuted.** Every resolved row at T ≤ 16 has a share below 10%; the largest is 1.25%
+  (same4, T = 16).
+- **The T = 1 caveat.** The three T = 1 rows are not resolved: their p95 sits ~0.33 ms above
+  p50 (CV ≈ 6%), so Δ is inside the spread. Their Δ (19–28 µs) is nevertheless the same as
+  in the resolved rows, and an independent measurement agrees: the stage breakdown's
+  `routing_visible` stage is 0.011–0.019 ms in V0 against 0.002–0.003 ms in V0-oracle at
+  every T and routing. A share near 10% at T = 1 would need Δ ≈ 177 µs, 6–9× the Δ any T = 1
+  row shows.
+- **Against the prediction.** The prediction was "likely refuted", with the sync in the tens of
+  microseconds and a share of about 1–5% at T = 1. Measured: Δ ≈ 20–28 µs, share 1.1–1.6% at
+  T = 1, falling as T grows. Both parts held.
+- **Where the time is instead.** gemm1 + gemm2 are 93–99% of the summed stage time in every
+  row. At T = 1 the layer reads 4 × 99.6 MB of expert weights in 1.77 ms: a derived
+  ~225 GB/s, 70% of the T4's 320 GB/s spec (derived from time ÷ bytes, not a hardware counter).
+- **Still open.** The plan's second session (another day) has not run yet. Across sessions the
+  conclusion is compared, not the timings.
 
 ## H2–H5
 

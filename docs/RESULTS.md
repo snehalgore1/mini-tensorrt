@@ -591,3 +591,83 @@ whether an expert's rows are batched into one GEMM). U = distinct experts touche
 
 The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together at SwiGLU:
 23.6 + 11.8 = 35.4 MB at T = 256. The 3.19 GB of weights are bindings, not intermediates.
+
+---
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): V0 vs V0-oracle, H1
+
+- **What was run.** The same GPT-OSS MoE layer as 1A (H = I = 2880, E = 32, k = 4, FP32,
+  random fan-in-scaled weights) on the GPU, in two variants that differ only in when the host
+  learns the routing:
+  - **V0:** copies the expert offsets to the host and syncs the stream, then issues one cuBLAS
+    SGEMM per touched expert.
+  - **V0-oracle:** the identical kernels and cuBLAS calls, with the offsets captured before the
+    timed region (D-MoE-18).
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0,
+  2 vCPUs, ~12 GB host RAM. Clocks are not lockable on Colab. Observed before the sweep:
+  idle, 300 MHz SM / 405 MHz memory, 35 °C. After: 1590 MHz SM / 5000 MHz memory, 76 °C,
+  44.6 W.
+- **Command.** `bench_moe_cuda --stages --sha 18f24a9 --csv bench_moe_cuda_v0.csv`
+  (`colab/README.md`, "MoE study").
+  - CUDA-event p50 / p95 over 200 interleaved iterations after 20 warm-up runs, L2 scrubbed
+    before each iteration.
+  - Forced routing (uniform, Zipf s = 1.2, same4); the router and top-k still run every
+    iteration.
+- **Correctness gate.** `moe_cuda_test` 92/92 on the T4 at `ee4b9c4`. The first run (at
+  `18f24a9`) failed 2 checks, both test-side, fixed and documented in D-MoE-21; the kernels
+  and the timed path did not change. compute-sanitizer memcheck / racecheck / synccheck
+  reported 0 errors (run at `18f24a9`).
+- **Repeats.** One session (session 1 of the planned 2). Compare timings only within it.
+- **Raw data.** `docs/moe/data/bench_moe_cuda_v0_s1.csv` and
+  `docs/moe/data/bench_moe_cuda_v0_s1_stdout.txt` (with the per-stage breakdown).
+
+| Routing | T | U | V0 p50 (ms) | V0-oracle p50 (ms) | Δ (µs) | Δ vs spread | GEMM share of stages | Derived weight GB/s | Derived GFLOP/s | Host enqueue p50, V0 / oracle (ms) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.770 | 1.747 | 22.9 | not resolved | 94.9% | 225 | 112 | 0.43 / 0.13 |
+| zipf | 1 | 4 | 1.768 | 1.749 | 19.2 | not resolved | 95.0% | 225 | 113 | 0.41 / 0.11 |
+| same4 | 1 | 4 | 1.777 | 1.749 | 28.1 | not resolved | 94.9% | 224 | 112 | 0.44 / 0.16 |
+| uniform | 4 | 14 | 5.923 | 5.902 | 20.5 | resolved | 98.3% | 235 | 134 | 0.57 / 0.27 |
+| zipf | 4 | 9 | 3.791 | 3.769 | 21.2 | not resolved | 97.3% | 236 | 210 | 0.53 / 0.25 |
+| same4 | 4 | 4 | 1.696 | 1.675 | 20.3 | not resolved | 94.1% | 235 | 469 | 0.40 / 0.10 |
+| uniform | 16 | 27 | 11.028 | 11.005 | 23.5 | not resolved | 99.0% | 244 | 289 | 0.77 / 0.49 |
+| zipf | 16 | 21 | 8.869 | 8.849 | 19.7 | resolved | 98.7% | 236 | 359 | 0.68 / 0.38 |
+| same4 | 16 | 4 | 2.092 | 2.066 | 26.1 | resolved | 94.0% | 190 | 1522 | 0.47 / 0.16 |
+| uniform | 64 | 32 | 15.159 | 15.134 | 25.4 | not resolved | 98.4% | 210 | 840 | 0.91 / 0.59 |
+| zipf | 64 | 31 | 14.328 | 14.306 | 22.5 | not resolved | 98.4% | 215 | 889 | 0.88 / 0.57 |
+| same4 | 64 | 4 | 3.780 | 3.758 | 22.0 | not resolved | 93.3% | 105 | 3370 | 0.45 / 0.12 |
+| uniform | 256 | 32 | 23.053 | 23.026 | 27.1 | not resolved | 96.7% | 138 | 2211 | 1.06 / 0.61 |
+| zipf | 256 | 32 | 25.565 | 25.504 | 61.5 | not resolved | 97.0% | 125 | 1993 | 1.06 / 0.61 |
+| same4 | 256 | 4 | 14.709 | 14.685 | 23.3 | not resolved | 94.4% | 27 | 3465 | 0.59 / 0.13 |
+| uniform | 1024 | 32 | 76.433 | 76.061 | 372.4 | not resolved | 96.3% | 42 | 2667 | 1.60 / 0.66 |
+| zipf | 1024 | 32 | 75.915 | 75.294 | 621.2 | not resolved | 96.0% | 42 | 2685 | 1.60 / 0.65 |
+| same4 | 1024 | 4 | 64.249 | 64.218 | 31.4 | not resolved | 95.4% | 6 | 3173 | 1.11 / 0.15 |
+| uniform | 4096 | 32 | 249.452 | 249.439 | 13.5 | not resolved | 95.4% | 13 | 3269 | 3.66 / 0.74 |
+| zipf | 4096 | 32 | 266.775 | 267.037 | −262.4 | not resolved | 95.7% | 12 | 3056 | 3.72 / 0.78 |
+| same4 | 4096 | 4 | 259.405 | 259.355 | 50.5 | not resolved | 95.5% | 2 | 3143 | 3.14 / 0.19 |
+
+- **Columns.**
+  - U = distinct experts touched. Δ = p50(V0) − p50(V0-oracle). "Resolved" means Δ is larger
+    than V0-oracle's p95 − p50 (the H1 rule).
+  - GEMM share = (gemm1 + gemm2) ÷ the sum of all stage medians, V0.
+  - The derived columns are V0 p50 divided by formula quantities, as in 1A: weight bytes =
+    U × 99.6 MB (each touched weight read once), FLOPs = 6·T·k·H·I. Neither is a
+    hardware-counter measurement.
+  - Host enqueue = host wall time to issue one iteration. It overlaps GPU work, so it is not
+    part of the p50.
+- **H1: refuted** (`docs/moe/HYPOTHESES.md`). Making the routing host-visible costs about
+  20–28 µs for T ≤ 256. The largest share in a resolved row at T ≤ 16 is 1.25%, against the
+  10% threshold. The stage breakdown agrees independently: `routing_visible` is
+  0.011–0.019 ms in V0 against 0.002–0.003 ms in V0-oracle. From T = 1024 on, Δ is lost in
+  run-to-run spread (it is even negative for zipf, T = 4096).
+- **Where the time goes.** The expert GEMMs are 93–99% of stage time in every row.
+  - **Small T is weight-streaming.** At T ≤ 16 the derived weight bandwidth is 190–244 GB/s,
+    59–76% of the 320 GB/s spec, while derived compute is ≤ 1.52 TFLOP/s.
+  - **Large T is compute.** At T = 4096 the layer runs at a derived 3.1–3.3 TFLOP/s, and the
+    routing skew matters little: same4 touches 4 experts and uniform 32, yet their times are
+    within 4% of each other, and all three routings are within 7%.
+- **Accuracy.** V0 and V0-oracle are bitwise identical in every row. Against the CPU layer
+  (T ≤ 64; larger T is not cross-checked by design): max abs ≤ 2.0e-6, normwise rel ≤ 5.4e-7.
+- **Timing spread.** CV 0.1–12.6%. The widest rows are the 4-expert ones at small T
+  (same4 T = 16: CV 12.6%, p95 0.38 ms above p50).
+- **What this means for V1 / V2.** Removing the host sync alone can recover at most the
+  ~20–28 µs measured here. Any real speedup has to come from the expert GEMMs.

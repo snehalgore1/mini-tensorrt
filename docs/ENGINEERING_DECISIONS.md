@@ -310,3 +310,5 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Effect on timing.** None. The benchmark binary's kernels and timed path are unchanged, and
   its own checks passed at 20B dims (V0 == V0-oracle bitwise, CPU cross-check up to T = 64).
   The timing results still count only after `moe_cuda_test` passes on the T4 with these fixes.
+- **Confirmed on the T4** (Colab, `ee4b9c4`): 92 passed, 0 failed. The tie-heavy top-k check
+  reports 0 bad rows, and clamp gemm2 uses 0.019 of its budget (was 1.104 under `|ref|`).
