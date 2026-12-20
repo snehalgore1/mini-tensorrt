@@ -192,6 +192,51 @@ run on a GPU. Named H2b, not H3, because H3–H5 are reserved for other question
   - **Risk to the prediction.** If the streaming kernel cannot keep enough loads in flight, it
     may reach only V0's 59–76%, and the speedup at T ≤ 16 would be ~1.0×.
 
+- **Verdict: refuted** (small-M session 1, 2026-12-19; approved 2026-12-19). V1 is slower than
+  V0 in all 9 decision rows, 0.48–0.94×. In 8 of them V1's extra time is larger than the
+  spread; in the ninth (same4, T = 1) it is inside it, because V1's p95 had a tail (2.66 ms).
+  - **Run.** Colab T4 (sm_75, 40 SMs), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), sha
+    `ab8e374`. Clocks before: 1590 MHz SM / 5000 MHz memory, 77 °C, 42.6 W; after: 1590 /
+    5000 MHz, 76 °C, 42.2 W.
+  - **Correctness gate.** `moe_cuda_test` 177 passed, 0 failed at `ab8e374`. memcheck,
+    racecheck and synccheck each report 0 errors.
+  - **Decision rows** (speedup = p50(V0) / p50(V1); spread = the larger p95 − p50):
+
+    | Routing | T | V0 p50 (ms) | V1 p50 (ms) | Speedup | V1 − V0 (ms) | Spread (ms) | Needed |
+    |---|---|---|---|---|---|---|---|
+    | uniform | 1 | 1.81 | 2.03 | 0.89× | +0.21 | 0.15 | ≥ 1.1× |
+    | zipf | 1 | 1.82 | 2.05 | 0.89× | +0.23 | 0.19 | ≥ 1.1× |
+    | same4 | 1 | 1.82 | 2.04 | 0.89× | +0.22 | 0.62 | ≥ 1.1× |
+    | uniform | 4 | 6.13 | 6.54 | 0.94× | +0.40 | 0.10 | ≥ 1.1× |
+    | zipf | 4 | 3.90 | 4.43 | 0.88× | +0.53 | 0.09 | ≥ 1.1× |
+    | same4 | 4 | 1.73 | 2.16 | 0.80× | +0.43 | 0.19 | ≥ 1.1× |
+    | uniform | 16 | 11.33 | 12.54 | 0.90× | +1.21 | 0.06 | ≥ 1.1× |
+    | zipf | 16 | 9.13 | 10.69 | 0.85× | +1.56 | 0.15 | ≥ 1.1× |
+    | same4 | 16 | 2.09 | 4.33 | 0.48× | +2.24 | 0.07 | ≥ 1.1× |
+
+  - **Cross-check.** The back-to-back stage sums give 0.81–0.94× in the same rows (0.51× for
+    same4, T = 16). At T ≤ 16 each variant's p50 is within about 3% of its stage sum.
+  - **Against the prediction.**
+    - T ≤ 16, predicted 1.1–1.3×: **wrong**, 0.48–0.94×.
+    - T = 64 uniform / zipf, predicted 1.1–1.3×: **wrong**, 0.66× and 0.70×.
+    - T = 256, predicted about 1.0×: **wrong**, 0.40–0.66×.
+    - T ≥ 1024, predicted 0.7–0.8×: **roughly held**, 0.66–0.76×.
+  - **Why (derived from stage times and weight bytes; not profiled).** Two causes.
+    - **The named risk happened: the streaming kernel reads weights slower than cuBLAS.** At
+      T = 1 each GEMM stage is a read of the 4 touched experts' weights. gemm1 reads 265 MB:
+      V0 1.06 ms ≈ 250 GB/s, V1 1.23 ms ≈ 217 GB/s. gemm2 reads 133 MB: V0 0.68 ms ≈ 196 GB/s,
+      V1 0.71 ms ≈ 186 GB/s. The padding cost is gone (V1 is 1.8–2.0× faster than V1-tiled at
+      T ≤ 16), but what is left is a weight-read race, and cuBLAS wins it.
+    - **Rows above 8 reread the weights.** The kernel holds 8 rows of accumulators, so an expert
+      with m rows reads its weights ⌈m/8⌉ times. same4, T = 16 (16 rows per expert, 2 passes)
+      doubles the GEMM time (gemm1 2.58 vs 1.33 ms), and uniform T = 256 (~32 rows, 4 passes) is
+      0.40× V0 and 0.67× V1-tiled. The threshold of 32 is too high for this kernel.
+  - **What the prediction missed.** It assumed that once padding was gone, a hand-written
+    streaming kernel would read weights faster than cuBLAS's small-M kernels (80–85% of spec
+    against 59–76%). It reached about 68% on gemm1, below cuBLAS. The sync V1 removes is worth
+    ~0.01 ms of GPU time per layer (routing-visible stage 0.013 → 0.002 ms), so at small T a
+    sync-free layer wins only if its GEMM is at least as fast as cuBLAS's.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

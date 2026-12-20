@@ -395,3 +395,28 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   tails, partial column slabs, GPT-OSS shapes; output poisoned before each launch; two runs
   bitwise equal; both V1 variants on the goldens and as whole layers.
 - **Hypothesis.** H2b in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
+
+### D-MoE-25 · Small-M path measured: padding fixed, weight-read speed and the threshold are not
+- **Result.** H2b refuted (HYPOTHESES.md, RESULTS.md "V1 with the small-M path vs V0"). V1 is
+  0.48–0.94× V0 at T ≤ 16 and slower at every T. Tests 177/177; all three sanitizers clean.
+- **What the small-M path fixed.** The padded-tile cost of D-MoE-23: V1 is 1.8–2.0× faster than
+  V1-tiled at T ≤ 16 (attribution run, `--variants V1-tiled,V1`).
+- **Remaining cause 1: weight-read speed.** At T = 1 the streaming kernel reads at ≈ 217 GB/s on
+  gemm1 against cuBLAS's ≈ 250 GB/s (derived, bytes ÷ stage time). Because the sync V1 removes
+  is worth ~0.01 ms of GPU time, a sync-free layer cannot win at small T unless its GEMM is at
+  least as fast as cuBLAS's. This is the decisive constraint on V1, and the claim an interview
+  answer should lead with.
+- **Remaining cause 2: the threshold of 32 is too high.** The kernel keeps 8 rows of
+  accumulators and rereads the weights for every 8 rows. Experts with 16 rows already tie the
+  tiled kernel; at ~32 rows per expert on average (uniform, T = 256) it is 0.67× of it. Measured cutoff for this kernel: about 8–16 rows.
+- **Measurement finding.** Interleaving exactly two variants (the D-MoE-23 fix) still leaves an
+  order effect at T = 64–1024 when the two variants differ in length: V0's p50 is 6–20% below
+  its back-to-back stage sum and V1's 4–11% above. At T ≤ 16 and T = 4096 the two methods agree
+  within about 3%. The cause is not established. Consequence: claims at T = 64–1024 are reported
+  under both methods, and the H2b verdict rests on T ≤ 16 only.
+- **Next steps (proposed, not started; each would be its own measured commit and hypothesis).**
+  - Threshold 32 → 8, measured with `--variants V1-tiled,V1` and `V0,V1`.
+  - Raise the streaming kernel's read rate at T ≤ 4: more independent loads in flight per thread,
+    and better SM balance (gemm2 at T = 1 has 92 working blocks on 40 SMs, 2.3 waves). A
+    profiler run (Nsight Compute: achieved DRAM bandwidth, stall reasons) should come before
+    either change, per the profile-before-optimizing rule.

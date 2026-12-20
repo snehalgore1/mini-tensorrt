@@ -740,3 +740,90 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
 - **What this means next.** V1 needs a small-M path that reads each expert's weights once for
   its few rows, before any further tuning of the large-M tile.
 
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): V1 with the small-M path vs V0, H2b
+
+- **What was run.** The same layer and grid as the H1 and H2 runs, with V1 now the hybrid of
+  D-MoE-24: experts with 1–32 rows go to a weight-streaming kernel (`small_m_gemm`), larger
+  experts to the H2 tiled kernel. A second run compares V1 with `V1-tiled` (the H2 kernel for
+  every expert) to isolate the small-M path.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0.
+  Clocks not lockable. Observed before the sweep: 1590 MHz SM / 5000 MHz memory, 77 °C,
+  42.6 W. After: 1590 / 5000 MHz, 76 °C, 42.2 W.
+- **Commands** (`colab/README.md`, "MoE study, V1 small-M path (H2b)"), both at sha `ab8e374`,
+  200 iterations after 20 warm-up, L2 scrubbed, exactly two variants interleaved (D-MoE-23):
+  - `bench_moe_cuda --variants V0,V1 --stages` decides H2b.
+  - `bench_moe_cuda --variants V1-tiled,V1 --stages` is the attribution run (only its CSV was
+    kept).
+- **Correctness gate.** `moe_cuda_test` 177/177 at `ab8e374`. memcheck, racecheck and synccheck
+  each report 0 errors.
+- **Repeats.** One session. Compare timings only within it.
+- **Raw data.** `docs/moe/data/bench_moe_cuda_v1sm_s1.csv`,
+  `docs/moe/data/bench_moe_cuda_v1sm_s1_stdout.txt` and
+  `docs/moe/data/bench_moe_cuda_v1sm_attr_s1.csv`.
+
+| Routing | T | U | V0 p50 (ms) | V1 p50 (ms) | V0 / V1, interleaved | V1 − V0 (ms) | Spread (ms) | V0 / V1, back-to-back stage sums | V1 GEMM ms (V0 GEMM ms) | V1-tiled / V1 (attribution run) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| uniform | **1** | 4 | 1.81 | 2.03 | **0.89×** | +0.21 | 0.15 | 0.91× | 1.94 (1.74) | 1.82× |
+| zipf | **1** | 4 | 1.82 | 2.05 | **0.89×** | +0.23 | 0.19 | 0.89× | 1.96 (1.73) | 1.82× |
+| same4 | **1** | 4 | 1.82 | 2.04 | **0.89×** | +0.22 | 0.62 | 0.90× | 1.95 (1.73) | 1.85× |
+| uniform | **4** | 14 | 6.13 | 6.54 | **0.94×** | +0.40 | 0.10 | 0.94× | 6.43 (6.05) | 1.93× |
+| zipf | **4** | 9 | 3.90 | 4.43 | **0.88×** | +0.53 | 0.09 | 0.89× | 4.35 (3.83) | 1.93× |
+| same4 | **4** | 4 | 1.73 | 2.16 | **0.80×** | +0.43 | 0.19 | 0.81× | 2.06 (1.65) | 1.85× |
+| uniform | **16** | 27 | 11.33 | 12.54 | **0.90×** | +1.21 | 0.06 | 0.91× | 12.32 (11.23) | 2.00× |
+| zipf | **16** | 21 | 9.13 | 10.69 | **0.85×** | +1.56 | 0.15 | 0.87× | 10.46 (9.10) | 1.84× |
+| same4 | **16** | 4 | 2.09 | 4.33 | **0.48×** | +2.24 | 0.07 | 0.51× | 4.11 (2.02) | 0.98× |
+| uniform | 64 | 32 | 15.28 | 23.25 | 0.66× | +7.97 | 0.48 | 0.91× | 20.91 (18.85) | 1.40× |
+| zipf | 64 | 31 | 14.49 | 20.84 | 0.70× | +6.35 | 0.52 | 0.77× | 19.72 (15.20) | 1.42× |
+| same4 | 64 | 4 | 3.72 | 5.73 | 0.65× | +2.00 | 0.10 | 0.85× | 5.08 (4.25) | 0.99× |
+| uniform | 256 | 32 | 22.00 | 55.05 | 0.40× | +33.05 | 0.86 | 0.55× | 49.08 (26.82) | 0.67× |
+| zipf | 256 | 32 | 24.36 | 45.75 | 0.53× | +21.40 | 0.99 | 0.66× | 41.26 (27.12) | 0.93× |
+| same4 | 256 | 4 | 13.95 | 21.02 | 0.66× | +7.07 | 0.90 | 0.78× | 18.85 (14.50) | 1.00× |
+| uniform | 1024 | 32 | 70.70 | 96.19 | 0.74× | +25.48 | 1.71 | 0.83× | 88.17 (72.82) | 1.01× |
+| zipf | 1024 | 32 | 67.45 | 100.50 | 0.67× | +33.05 | 1.22 | 0.75× | 93.14 (68.88) | 0.96× |
+| same4 | 1024 | 4 | 56.45 | 86.09 | 0.66× | +29.63 | 1.14 | 0.81× | 75.44 (60.12) | 1.00× |
+| uniform | 4096 | 32 | 239.41 | 340.36 | 0.70× | +100.95 | 2.27 | 0.72× | 326.18 (230.89) | 1.00× |
+| zipf | 4096 | 32 | 254.31 | 338.89 | 0.75× | +84.58 | 2.76 | 0.78× | 321.49 (246.91) | 1.00× |
+| same4 | 4096 | 4 | 243.09 | 319.02 | 0.76× | +75.93 | 3.18 | 0.79× | 303.11 (236.16) | 1.00× |
+
+- **Columns.** Bold rows decide H2b. Spread = the larger of V0's and V1's p95 − p50.
+  "Back-to-back" = V0 stage sum ÷ V1 stage sum. GEMM ms = gemm1 + gemm2 stage medians. The last
+  column is p50(V1-tiled) ÷ p50(V1) from the second run; above 1 means the small-M path helped.
+- **H2b is refuted.** V1 is slower than V0 in all 9 decision rows (0.48–0.94×) and in every
+  other row. See `docs/moe/HYPOTHESES.md` H2b.
+- **The small-M path removed the padding cost.** Against V1-tiled it is 1.8–2.0× faster at
+  T ≤ 16 wherever experts have ≤ 8 rows, and 1.4× at T = 64 uniform / zipf (~8 rows per
+  expert). Rows with > 32 rows per expert run the same tiled kernel, and the two variants tie
+  (0.96–1.01×).
+- **What remains is weight-read speed** (derived: bytes ÷ stage time, not profiled). At T = 1:
+
+  | Stage | Weights read (4 experts) | V0, cuBLAS | V1, small-M kernel |
+  |---|---|---|---|
+  | gemm1 | 265 MB | 1.06 ms ≈ 250 GB/s (78% of spec) | 1.23 ms ≈ 217 GB/s (68%) |
+  | gemm2 | 133 MB | 0.68 ms ≈ 196 GB/s (61%) | 0.71 ms ≈ 186 GB/s (58%) |
+
+  The sync V1 removes is small on the GPU: the routing-visible stage drops from 0.013 to
+  0.002 ms. Host enqueue drops from 0.42 to 0.06 ms at T = 1, but that is CPU time the GPU
+  work hides.
+- **Experts with 9–32 rows reread the weights** (derived). The kernel keeps 8 rows of
+  accumulators, so an expert with m rows reads its weights ⌈m/8⌉ times:
+  - same4, T = 16 (16 rows per expert, 2 passes): V1's GEMM time is 2.0× V0's and ties
+    V1-tiled (0.98×).
+  - uniform, T = 256 (~32 rows per expert, up to 4 passes): 0.40× V0, and 0.67× V1-tiled.
+  - So the threshold of 32 (an estimate in D-MoE-24) is too high for this kernel.
+- **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 4.9e-6, normwise rel ≤ 1.4e-6 (V0:
+  ≤ 2.0e-6 and ≤ 5.3e-7). V1 vs V0 normwise rel ≤ 1.7e-6 at every T. At same4, T = 4096,
+  V1 equals V0 bitwise again.
+- **Measurement finding: two variants do not remove the order effect.** D-MoE-23 proposed
+  interleaving exactly two variants. At T ≤ 16 and T = 4096 each variant's p50 is within about 3% of
+  its back-to-back stage sum. At T = 64–1024, V0's p50 is 6–20% below its stage sum and V1's
+  is 4–11% above, so the interleaved V0 / V1 ratio is lower than the back-to-back one
+  (e.g. uniform T = 64: 0.66× vs 0.91×). V0 comes out faster when it alternates with a slower
+  variant; the H1 run, whose two variants had nearly equal length, agreed within 2%. The cause
+  is not established. The H2b verdict uses only T ≤ 16, where the two methods agree.
+- **What this means next.** Two separate, measurable steps, neither started:
+  - Lower the small-M threshold to 8 (one pass over the weights); the same4 T = 16 and
+    T = 256 rows say rows 9–32 belong on the tiled kernel or on a wider small-M kernel.
+  - Make the streaming kernel read weights at least as fast as cuBLAS at T ≤ 4 (more loads in
+    flight per thread; better SM balance: gemm2 at T = 1 is 92 working blocks on 40 SMs). Without
+    that, V1 cannot beat V0 at small T, because the sync it removes is worth ~0.01 ms.
