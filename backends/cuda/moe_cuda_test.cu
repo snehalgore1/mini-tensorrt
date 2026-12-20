@@ -10,12 +10,12 @@
 //   3. Top-k vs the CPU MoETopK kernel on tie-heavy integer logits: idx EXACT.
 //   4. Whole layer, V0 and V0-oracle: out vs golden (term-magnitude gate), V0 == V0-oracle
 //      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing.
-//   5. Both V1 expert GEMMs -- tiled (V1-tiled, D-MoE-22) and hybrid with the small-M path
-//      (V1, D-MoE-24) -- vs a host double reference on random segmentations (empty experts,
-//      tile-crossing segments, small-M threshold edges m = 1/8/9/32/33, small and large experts
-//      in one call, K tail, partial column tiles, Tk = 1, E = 128, GPT-OSS shapes), output
-//      poisoned, two runs bitwise equal. Both are also checked on the golden stage inputs (1.)
-//      and as whole layers (4.).
+//   5. The V1 expert GEMMs -- tiled (V1-tiled, D-MoE-22) and hybrid with the small-M path at
+//      both thresholds (V1: 8, D-MoE-26; V1-sm32: 32, D-MoE-24) -- vs a host double reference
+//      on random segmentations (empty experts, tile-crossing segments, small-M threshold edges
+//      m = 1/8/9/32/33, small and large experts in one call, K tail, partial column tiles,
+//      Tk = 1, E = 128, GPT-OSS shapes), output poisoned, two runs bitwise equal. V1-tiled and
+//      V1 are also checked on the golden stage inputs (1.); all three as whole layers (4.).
 //
 // Run: ./build/backends/cuda/moe_cuda_test   (exit 0 = all pass). Also under compute-sanitizer.
 
@@ -196,7 +196,7 @@ void per_kernel_goldens(const std::string& c, cudaStream_t s, cublasHandle_t cb)
   gm::add_expert_bias(dy, db2, didxg, dsrcg, Tk, H, s);
   // V1-tiled and V1 (hybrid): the grouped GEMMs on the same golden inputs, offsets read on the
   // device (D-MoE-22, D-MoE-24). The golden cases have few rows per expert, so the hybrid runs
-  // them all through the small-M kernel.
+  // most or all of them through the small-M kernel.
   int* doffg = up(offg);
   float* dh1 = dnew<float>((size_t)Tk * 2 * I);
   gm::grouped_gemm(dtsg, dw1, dh1, doffg, Tk, E, H, 2 * I, s);
@@ -385,6 +385,14 @@ void layer_case(const std::string& c) {
   CK(cudaStreamSynchronize(layer.stream()));
   report(c + ": V1-tiled repeat bitwise identical",
          layer.download_f(layer.buffers().out, n) == out_v1t);
+  layer.enqueue(cuda::MoEVariant::kV1Sm32);
+  CK(cudaStreamSynchronize(layer.stream()));
+  const auto out_v1s = layer.download_f(layer.buffers().out, n);
+  expect_close(c + ": layer V1-sm32 out (term-magnitude gate)", out_v1s, ref, mag.data());
+  layer.enqueue(cuda::MoEVariant::kV1Sm32);
+  CK(cudaStreamSynchronize(layer.stream()));
+  report(c + ": V1-sm32 repeat bitwise identical",
+         layer.download_f(layer.buffers().out, n) == out_v1s);
 
   // Forced routing = the golden routing must reproduce the same output.
   const auto gi = GI(c, "idx");
@@ -430,10 +438,14 @@ void grouped_case(const std::string& name, const std::vector<int>& sizes, int K,
   float* dA = up(A); float* dW = up(W); int* dOff = up(off);
   char dims[96];
   std::snprintf(dims, sizeof(dims), " [E=%d Tk=%d K=%d N=%d]", E, Tk, K, N);
-  for (int hybrid = 0; hybrid < 2; ++hybrid) {
-    const std::string tag = hybrid ? "V1 hybrid " : "V1-tiled ";
+  // 0: tiled only (V1-tiled); 1: hybrid at the default threshold 8 (V1); 2: hybrid at 32
+  // (V1-sm32).
+  for (int kind = 0; kind < 3; ++kind) {
+    const std::string tag =
+        kind == 0 ? "V1-tiled " : kind == 1 ? "V1 hybrid " : "V1-sm32 hybrid ";
     auto run = [&](float* dC) {
-      if (hybrid) gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s);
+      if (kind == 1) gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s);
+      else if (kind == 2) gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s, 32);
       else gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
       CK(cudaStreamSynchronize(s));
     };
@@ -473,13 +485,15 @@ void grouped_vs_reference(cudaStream_t s) {
   // GPT-OSS dims, 256 rows skewed (tile-crossing, a 1-row expert, partial last tiles).
   const std::vector<int> t64{100, 64, 0, 1, 91, 0};
   grouped_case("GPT-OSS 256 rows, 4 experts gemm2", t64, 2880, 2880, rng, s);
-  // Small-M threshold edges (32) and the 8-row pass size, small and large experts in one call.
+  // Threshold edges for both thresholds (8 / 9 and 32 / 33), small and large experts in one call.
   grouped_case("threshold edges 1,8,9,32,33 + large", {1, 8, 9, 0, 32, 33, 100, 7}, 388, 300,
                rng, s);
   // A K tail inside the small-M kernel's 256-wide K tile, and a partial column slab.
   grouped_case("small-M K tail", {3, 0, 17}, 260, 132, rng, s);
-  // GPT-OSS dims at the threshold: 32 rows (small-M, 4 passes) next to 33 rows (tiled).
+  // GPT-OSS dims at the V1-sm32 threshold: 32 rows (small-M, 4 passes) next to 33 (tiled).
   grouped_case("GPT-OSS 32 and 33 rows gemm2", {32, 0, 33}, 2880, 2880, rng, s);
+  // GPT-OSS dims at the V1 threshold: 8 rows (small-M, one pass) next to 9 (tiled).
+  grouped_case("GPT-OSS 8 and 9 rows gemm2", {8, 0, 9}, 2880, 2880, rng, s);
 }
 
 }  // namespace

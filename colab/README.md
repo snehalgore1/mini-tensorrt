@@ -178,7 +178,10 @@ breakdown is only in the stdout).
 
 ## MoE study, V1 small-M path (H2b)
 
-V1 now sends experts with ≤ 32 rows to a weight-streaming kernel (D-MoE-24); `V1-tiled` is the
+Superseded by the threshold-8 section below (D-MoE-26): `V1` now means threshold 8. To
+reproduce the H2b run, use `--variants V0,V1-sm32`.
+
+V1 sent experts with ≤ 32 rows to a weight-streaming kernel (D-MoE-24); `V1-tiled` is the
 H2 kernel, kept for comparison. Each benchmark run interleaves **exactly two** variants
 (D-MoE-23). H2b is pre-registered in `docs/moe/HYPOTHESES.md`.
 
@@ -217,3 +220,40 @@ Optional, same session: H1's second session is the default variant pair, so it i
 command unchanged:
 `!./build/backends/cuda/bench_moe_cuda --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_v0_s2.csv`
 
+
+## MoE study, small-M threshold 8 (H2c)
+
+V1 now sends only experts with ≤ 8 rows (one pass over the weights) to the streaming kernel;
+`V1-sm32` is the previous V1 (threshold 32), kept for comparison (D-MoE-26). H2c is
+pre-registered in `docs/moe/HYPOTHESES.md`.
+
+Run blocks **1, 2, 3 and the sanitizers** from the Milestone 1B section unchanged. Step 3 must
+end with `0 failed`; the new checks have `V1-sm32` in their names. Then:
+
+```bash
+# 4a. Smoke benchmark (seconds)
+!./build/backends/cuda/bench_moe_cuda --variants V1-sm32,V1 --T 1,256 --iters 20 --warmup 5
+```
+
+```bash
+# 4b. H2c: V1-sm32 vs V1 (decides H2c), with the stage breakdown
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!./build/backends/cuda/bench_moe_cuda --variants V1-sm32,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_sm8.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```bash
+# 4c. Where V1 stands against V0 now (does not decide H2c)
+!./build/backends/cuda/bench_moe_cuda --variants V0,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_sm8_v0.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```python
+# 5. Download both CSVs (/content is wiped on disconnect)
+from google.colab import files
+files.download('/content/bench_moe_cuda_sm8.csv')
+files.download('/content/bench_moe_cuda_sm8_v0.csv')
+```
+
+Paste the full output of 1, 3, the three sanitizer summaries, 4b and 4c. The stage breakdown is
+only in the stdout.

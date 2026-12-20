@@ -60,12 +60,18 @@ void add(const float* a, const float* b, float* out, int n, cudaStream_t s);
 void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, int Tk, int E,
                   int K, int N, cudaStream_t s);
 
+// Small-M threshold of the hybrid: experts with 1..small_m_max rows take the streaming kernel.
+// 8 since D-MoE-26 (one pass over the weights; 32 was D-MoE-24's estimate, measured too high).
+constexpr int kSmallMDefault = 8;
+constexpr int kSmallMMax = 32;
+
 // V1 with the small-M path (D-MoE-24): the same contract as grouped_gemm, as two launches that
-// each read offsets on the device. Experts with 1..32 rows go to a weight-streaming kernel that
-// reads each weight once per 8 rows; larger experts go to grouped_gemm's tiled kernel. No host
-// copy, no sync, bitwise repeatable.
+// each read offsets on the device. Experts with 1..small_m_max rows go to a weight-streaming
+// kernel that reads each weight once per 8 rows; larger experts go to grouped_gemm's tiled
+// kernel. No host copy, no sync, bitwise repeatable. Aborts unless 1 <= small_m_max <= 32.
 void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
-                         int E, int K, int N, cudaStream_t s);
+                         int E, int K, int N, cudaStream_t s,
+                         int small_m_max = kSmallMDefault);
 
 // Row-major C[M,N] = A[M,K] @ B[K,N] with cuBLAS. The handle must already be bound to the
 // intended stream (cublasSetStream) and given a fixed workspace (cublasSetWorkspace) so that

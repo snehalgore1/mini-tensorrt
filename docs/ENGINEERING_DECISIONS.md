@@ -420,3 +420,23 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
     and better SM balance (gemm2 at T = 1 has 92 working blocks on 40 SMs, 2.3 waves). A
     profiler run (Nsight Compute: achieved DRAM bandwidth, stall reasons) should come before
     either change, per the profile-before-optimizing rule.
+
+### D-MoE-26 · Small-M threshold 32 → 8, with V1-sm32 kept as the ablation (approved 2026-12-19)
+- **Why.** D-MoE-25 measured that the streaming kernel rereads the weights for every 8 rows:
+  16 rows per expert tie the tiled kernel, ~32 lose to it (0.67×). 8 rows is one pass.
+- **What changes.**
+  - `small_m_gemm_k` takes its threshold as an argument; `moe::grouped_gemm_hybrid` takes
+    `small_m_max` (default `kSmallMDefault` = 8, allowed 1–32, aborts otherwise) and passes the
+    same value to the tiled kernel's `skip_m`, so every expert is still served exactly once.
+  - `V1` uses 8. New ablation variant `V1-sm32` uses 32, the V1 that H2b measured, so the change
+    is measured against the old behaviour in one session (`--variants V1-sm32,V1`).
+  - Nothing else in either kernel changes.
+- **Tests.** Every grouped case now runs three kernels: tiled, hybrid at 8 and hybrid at 32. The
+  threshold-edge case (m = 1, 8, 9, 32, 33) covers both thresholds. New case: GPT-OSS dims with
+  8 rows (small-M) next to 9 rows (tiled). Whole-layer checks for V1-sm32 (golden output,
+  bitwise repeat). Local checks: the clang CUDA type-check is clean; the host emulator of the
+  hybrid passes its named and 300 random cases at thresholds 8, 32 and 1 (each row written
+  exactly once, no out-of-bounds access).
+- **Hypothesis.** H2c in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
+- **Not in this change.** The weight-read speed of the streaming kernel at T ≤ 4 (D-MoE-25), which
+  needs a profile first.

@@ -237,6 +237,43 @@ run on a GPU. Named H2b, not H3, because H3–H5 are reserved for other question
     ~0.01 ms of GPU time per layer (routing-visible stage 0.013 → 0.002 ms), so at small T a
     sync-free layer wins only if its GEMM is at least as fast as cuBLAS's.
 
+## H2c: lowering the small-M threshold from 32 to 8 helps where experts have 9–32 rows
+
+Pre-registered 2026-12-19, at the threshold-8 checkpoint (D-MoE-26), before the change has run
+on a GPU. It tests the change itself, not V1 against V0.
+
+- **Claim.** V1 with threshold 8 (experts with 1–8 rows take the streaming kernel, one pass over
+  the weights; larger experts take the tiled kernel) is faster than V1-sm32 (threshold 32, the
+  V1 H2b measured) where experts have 9–32 rows, and slower nowhere.
+- **Why it could hold (from the H2b session, derived).** The streaming kernel reads each
+  expert's weights once per 8 rows. At 16 rows per expert (same4, T = 16) it tied the tiled
+  kernel (V1-tiled / V1 = 0.98×); at ~32 rows on average (uniform, T = 256) it lost (0.67×).
+- **Experiment.** `bench_moe_cuda --variants V1-sm32,V1 --stages` over the usual grid
+  (T ∈ {1, 4, 16, 64, 256, 1024, 4096} × uniform / zipf s=1.2 / same4), 200 iterations,
+  CUDA-event p50 / p95, L2 scrubbed. Run only after `moe_cuda_test` passes on the T4 with the
+  new checks. The two variants take similar times, which should keep the interleaving order
+  effect of D-MoE-23 / D-MoE-25 small; the back-to-back stage sums are reported as a
+  cross-check. A second run, `--variants V0,V1`, shows where V1 now stands against V0; it does
+  not decide H2c.
+- **Measured quantity.** Speedup = p50(V1-sm32) / p50(V1).
+- **Decision rule (approved 2026-12-19).**
+  - H2c is **supported** if both hold:
+    - at uniform, T = 256 the speedup is ≥ 1.2×, and Δ = p50(V1-sm32) − p50(V1) is larger than
+      the spread (the larger of the two variants' p95 − p50);
+    - in no row of the grid is V1 slower than V1-sm32 by more than that row's spread.
+  - It is **refuted** otherwise.
+- **My prediction (estimate, made before any data).**
+  - **T ≤ 4: 1.0×, identical code paths.** No expert has more than 8 rows (at most T rows).
+  - **uniform, T = 256: about 1.5×.** V1 becomes V1-tiled for nearly every expert (34.5 vs
+    51.6 ms in the H2b session's attribution run).
+  - **zipf, T = 256: about 1.05–1.1×** (attribution run: V1-tiled / V1 = 0.93×).
+  - **same4 T = 16, and T = 64 uniform / zipf: about 1.0–1.1×.** 9–16 rows tie either way.
+  - **T ≥ 1024: 1.0×.** Every expert has more than 32 rows.
+  - **Not predicted:** V1 beating V0 anywhere. The weight-read gap at T ≤ 4 (D-MoE-25) is
+    untouched by this change.
+  - **Caveat on the value 8.** It comes from two measured points (16 rows tie, ~32 lose), not a
+    sweep; 8 is the one-pass point, and anything from 8 to 16 should perform about the same.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

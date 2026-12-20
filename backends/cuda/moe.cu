@@ -340,13 +340,13 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
 }
 
 // ---- V1 small-M path (D-MoE-24) -------------------------------------------------------------
-// One block per (128-column slab, expert); only experts with 1..kSmallM rows do work. The
+// One block per (128-column slab, expert); only experts with 1..max_m rows do work (max_m is
+// the hybrid's threshold, kSmallMDefault = 8 since D-MoE-26; at most kSmallMMax = 32). The
 // expert's rows are processed kSR at a time. Per pass, K is walked in tiles of kSKT: the block
 // stages the kSR A rows of the tile in shared memory, then warp w handles tile rows
 // [w*32, w*32+32): each lane reads 4 columns of W as one float4 per k and updates kSR x 4
 // accumulators, so every weight is read once per pass. The 8 warps' partial sums are then
 // added in a fixed order through shared memory (bitwise repeatable).
-constexpr int kSmallM = 32;   // experts with <= kSmallM rows take this path
 constexpr int kSR = 8;        // rows per pass
 constexpr int kSCols = 128;   // columns per block (32 lanes x float4)
 constexpr int kSWarps = 8;
@@ -355,10 +355,10 @@ constexpr int kSKT = kSWarps * 32;  // K tile: 32 k per warp
 
 __global__ void __launch_bounds__(kSThreads)
 small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* __restrict__ C,
-               const int* __restrict__ offsets, int K, int N) {
+               const int* __restrict__ offsets, int K, int N, int max_m) {
   const int e = blockIdx.y;
   const int lo = offsets[e], m = offsets[e + 1] - lo;
-  if (m == 0 || m > kSmallM) return;  // uniform across the block
+  if (m == 0 || m > max_m) return;  // uniform across the block
 
   __shared__ __align__(16) float As[kSR][kSKT];
   __shared__ __align__(16) float red[kSWarps][kSR][kSCols];
@@ -535,14 +535,19 @@ void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, 
 }
 
 void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
-                         int E, int K, int N, cudaStream_t s) {
+                         int E, int K, int N, cudaStream_t s, int small_m_max) {
   if (Tk == 0) return;
   check_grouped_args(K, N, E, "moe::grouped_gemm_hybrid");
+  if (small_m_max < 1 || small_m_max > kSmallMMax) {
+    std::fprintf(stderr, "moe::grouped_gemm_hybrid: small_m_max=%d not in [1, %d]\n",
+                 small_m_max, kSmallMMax);
+    std::abort();
+  }
   // Small experts first, then the tiled kernel for the rest; both read offsets on the device.
   const dim3 grid((N + kSCols - 1) / kSCols, static_cast<unsigned>(E));
-  small_m_gemm_k<<<grid, kSThreads, 0, s>>>(A, W, C, offsets, K, N);
+  small_m_gemm_k<<<grid, kSThreads, 0, s>>>(A, W, C, offsets, K, N, small_m_max);
   MOE_CK(cudaGetLastError());
-  launch_tiled(A, W, C, offsets, Tk, E, K, N, /*skip_m=*/kSmallM, s);
+  launch_tiled(A, W, C, offsets, Tk, E, K, N, /*skip_m=*/small_m_max, s);
 }
 
 // cuBLAS is column-major: computing the column-major product of the same buffers with
