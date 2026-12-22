@@ -345,6 +345,34 @@ on a GPU. It compares V1 with its own earlier thresholds, not with V0.
 - **This is the last threshold test, whatever the result.** The remaining gap to V0 at small T is
   weight-read speed (D-MoE-25), which a threshold cannot change.
 
+- **Verdict: refuted** (threshold-16 session 1, 2026-12-21; approved 2026-12-21). Every condition
+  is met except one: at zipf T = 64, V1 is slower than V1-sm8 by more than the spread.
+  - **Run.** Colab T4 (sm_75, 40 SMs), driver 580.82.07, CUDA 13.0, sha `02bf243`. Clocks before
+    and after both runs: 1590 MHz SM / 5000 MHz memory, 76 °C, 45.2–45.8 W.
+  - **Correctness gate.** `moe_cuda_test` 253 passed, 0 failed. memcheck, racecheck and synccheck
+    each report 0 errors.
+  - **Rows that settle it** (speedup = p50(other) / p50(V1)):
+
+    | Compared with | Routing | T | Other p50 (ms) | V1 p50 (ms) | Speedup | Spread (ms) | Back-to-back | Condition |
+    |---|---|---|---|---|---|---|---|---|
+    | V1-sm32 | uniform | 256 | 57.33 | 40.25 | 1.42× | 0.79 | 1.34× | ≥ 1.2×: met |
+    | V1-sm8 | uniform | 64 | 23.02 | 22.15 | 1.04× | 0.24 | 1.06× | faster: met |
+    | V1-sm8 | zipf | 16 | 11.96 | 11.19 | 1.07× | 0.08 | 1.05× | faster: met |
+    | V1-sm8 | zipf | 64 | 18.96 | 19.52 | 0.97× | 0.42 | 1.01× | not slower: **failed** |
+
+    V1 is slower by more than the spread in none of the other 41 rows.
+  - **Against the prediction.** I predicted supported; that was **wrong**. By row:
+    - zipf T = 64 vs 8, predicted 1.0–1.05×: **wrong**, 0.97×.
+    - uniform T = 256 vs 32, predicted about 1.5×: slightly lower, 1.42×.
+    - Every other predicted row **held**, including the one flagged as the main risk (same4
+      T = 16 vs 8: 0.999×).
+    - uniform T = 16 had no prediction. It should have had one; it was 1.00× in both runs.
+  - **What is not explained.** The failing row is slower interleaved (0.97×) but not back-to-back
+    (1.01×), unlike the three gains, which show up both ways. This may be the interleaving order
+    effect of D-MoE-25 / D-MoE-27 and not a kernel cost, but it was not tested. The rule makes
+    interleaved p50 decide, so the verdict stands.
+  - **What follows.** 16 stays the default (D-MoE-29), and there are no more threshold tests.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

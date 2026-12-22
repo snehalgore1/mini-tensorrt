@@ -468,3 +468,21 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   16 and 32.
 - **Hypothesis.** H2d in `docs/moe/HYPOTHESES.md`, pre-registered before any data. It is the last
   threshold test; profiling the streaming kernel's weight reads comes next.
+
+### D-MoE-29 · Threshold 16 measured: it stays the default, and threshold tuning ends (approved 2026-12-21)
+- **Result.** H2d refuted by one row (HYPOTHESES.md, RESULTS.md "small-M threshold 16 vs 8 and
+  32"). 16 keeps the uniform T = 256 gain over 32 (1.42×) and removes both slowdowns of 8 (zipf
+  T = 16 1.07×, uniform T = 64 1.04×), but is 0.97× against 8 at zipf T = 64. Tests 253/253; all
+  three sanitizers clean.
+- **Decision.** `kSmallMDefault` stays 16. Beyond the spread it is slower than 32 in no row; against
+  8 it is faster in two rows (4–7%) and slower in one (3%).
+- **Why ship a refuted hypothesis's setting.** H2d claimed a gain with no slowdown anywhere, which
+  is stricter than "the best of the three values tested". The first is false, the second is what
+  the data shows.
+- **Why not try 12.** H2d was declared the last threshold test before its data existed. 8 and 16
+  differ by only 3–7%, about the size of the unexplained order effect: the failing row is 0.97×
+  interleaved and 1.01× back-to-back.
+- **Measurement finding.** V1's own p50 moved up to 11% between the session's two runs, with the
+  same code. Only ratios within one interleaved run are used.
+- **Next step (proposed, not started).** Profile the streaming kernel's weight reads. That is the
+  gap to V0 at small T (D-MoE-25), and no threshold changes it.

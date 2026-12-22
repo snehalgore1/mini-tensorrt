@@ -919,3 +919,91 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
   against V0 at T = 64–1024 need both columns.
 - **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 5.1e-6, normwise rel ≤ 1.4e-6. V1 vs V0
   normwise rel ≤ 1.8e-6 at every T.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): small-M threshold 16 vs 8 and 32, H2d
+
+- **What was run.** The same layer and grid as the H2c run, at sha `02bf243`. `V1` now sends
+  experts with 1–16 rows to the streaming kernel; `V1-sm8` and `V1-sm32` are V1 at thresholds 8
+  and 32 (D-MoE-28). Everything else is identical.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0.
+  Clocks not lockable. Before and after both runs: 1590 MHz SM / 5000 MHz memory, 76 °C,
+  45.2–45.8 W.
+- **Commands** (`colab/README.md`, "MoE study, small-M threshold 16 (H2d)"), 200 iterations after
+  20 warm-up, L2 scrubbed. Both decide H2d:
+  - `bench_moe_cuda --variants V1-sm32,V1 --stages`
+  - `bench_moe_cuda --variants V1-sm8,V1 --stages`
+- **Correctness gate.** `moe_cuda_test` 253/253 at `02bf243`. memcheck, racecheck and synccheck
+  each report 0 errors.
+- **Repeats.** One session. Compare timings only within one run (see "Run-to-run" below).
+- **Raw data.** `docs/moe/data/bench_moe_cuda_sm16_vs32_s1.csv`, `bench_moe_cuda_sm16_vs8_s1.csv`,
+  and the matching `_stdout.txt` files.
+
+**V1-sm32 vs V1.** Above 1 means threshold 16 is faster than 32.
+
+| Routing | T | U | V1-sm32 p50 (ms) | V1 p50 (ms) | V1-sm32 / V1, interleaved | V1 − V1-sm32 (ms) | Spread (ms) | Back-to-back stage sums | V1 GEMM ms (V1-sm32) |
+|---|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 2.10 | 2.10 | 1.00× | -0.00 | 0.50 | 1.01× | 2.03 (2.05) |
+| zipf | 1 | 4 | 2.12 | 2.12 | 1.00× | -0.00 | 0.54 | 1.01× | 2.03 (2.06) |
+| same4 | 1 | 4 | 2.12 | 2.12 | 1.00× | -0.00 | 0.88 | 0.99× | 2.05 (2.02) |
+| uniform | 4 | 14 | 6.90 | 6.90 | 1.00× | +0.00 | 0.07 | 1.00× | 6.85 (6.87) |
+| zipf | 4 | 9 | 4.62 | 4.62 | 1.00× | -0.00 | 0.11 | 1.00× | 4.54 (4.54) |
+| same4 | 4 | 4 | 2.20 | 2.20 | 1.00× | +0.00 | 0.88 | 1.00× | 2.11 (2.12) |
+| uniform | 16 | 27 | 13.38 | 13.38 | 1.00× | +0.00 | 0.09 | 1.00× | 13.12 (13.13) |
+| zipf | 16 | 21 | 11.22 | 11.21 | 1.00× | -0.01 | 0.13 | 1.00× | 11.13 (11.11) |
+| same4 | 16 | 4 | 4.37 | 4.37 | 1.00× | -0.00 | 0.06 | 1.01× | 4.23 (4.28) |
+| uniform | 64 | 32 | 22.63 | 22.66 | 1.00× | +0.03 | 0.23 | 1.00× | 22.61 (22.51) |
+| zipf | 64 | 31 | 21.05 | 19.96 | 1.05× | -1.10 | 0.25 | 1.05× | 19.85 (20.82) |
+| same4 | 64 | 4 | 5.73 | 5.73 | 1.00× | +0.00 | 0.10 | 1.00× | 5.52 (5.52) |
+| uniform | 256 | 32 | 57.33 | 40.25 | **1.42×** | -17.08 | 0.79 | 1.34× | 40.27 (54.27) |
+| zipf | 256 | 32 | 47.51 | 42.01 | 1.13× | -5.51 | 0.65 | 1.09× | 41.44 (45.35) |
+| same4 | 256 | 4 | 22.37 | 22.20 | 1.01× | -0.18 | 0.43 | 1.00× | 21.43 (21.39) |
+| uniform | 1024 | 32 | 103.38 | 103.38 | 1.00× | +0.00 | 0.82 | 1.00× | 100.52 (100.50) |
+| zipf | 1024 | 32 | 109.44 | 105.25 | 1.04× | -4.19 | 1.57 | 1.03× | 103.83 (106.52) |
+| same4 | 1024 | 4 | 89.22 | 89.23 | 1.00× | +0.01 | 0.97 | 1.00× | 85.74 (85.70) |
+| uniform | 4096 | 32 | 385.22 | 385.27 | 1.00× | +0.05 | 1.76 | 1.00× | 374.46 (374.68) |
+| zipf | 4096 | 32 | 381.72 | 381.70 | 1.00× | -0.02 | 2.62 | 1.00× | 369.08 (367.59) |
+| same4 | 4096 | 4 | 356.30 | 356.46 | 1.00× | +0.16 | 2.72 | 1.00× | 344.04 (343.44) |
+
+**V1-sm8 vs V1.** Above 1 means threshold 16 is faster than 8.
+
+| Routing | T | U | V1-sm8 p50 (ms) | V1 p50 (ms) | V1-sm8 / V1, interleaved | V1 − V1-sm8 (ms) | Spread (ms) | Back-to-back stage sums | V1 GEMM ms (V1-sm8) |
+|---|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 2.05 | 2.05 | 1.00× | +0.00 | 0.27 | 1.00× | 1.99 (1.98) |
+| zipf | 1 | 4 | 2.05 | 2.05 | 1.00× | +0.00 | 0.20 | 1.00× | 1.98 (1.97) |
+| same4 | 1 | 4 | 2.06 | 2.06 | 1.00× | -0.00 | 0.09 | 1.00× | 1.98 (1.98) |
+| uniform | 4 | 14 | 6.65 | 6.66 | 1.00× | +0.01 | 0.06 | 1.00× | 6.62 (6.62) |
+| zipf | 4 | 9 | 4.49 | 4.49 | 1.00× | +0.00 | 0.06 | 1.00× | 4.40 (4.42) |
+| same4 | 4 | 4 | 2.16 | 2.16 | 1.00× | -0.00 | 0.92 | 0.97× | 2.09 (2.03) |
+| uniform | 16 | 27 | 13.04 | 13.04 | 1.00× | +0.00 | 0.17 | 1.00× | 13.02 (13.04) |
+| zipf | 16 | 21 | 11.96 | 11.19 | **1.07×** | -0.77 | 0.08 | 1.05× | 11.10 (11.67) |
+| same4 | 16 | 4 | 4.44 | 4.45 | 1.00× | +0.01 | 0.21 | 1.04× | 4.24 (4.42) |
+| uniform | 64 | 32 | 23.02 | 22.15 | **1.04×** | -0.88 | 0.24 | 1.06× | 21.56 (22.91) |
+| zipf | 64 | 31 | 18.96 | 19.52 | **0.97×** | +0.56 | 0.42 | 1.01× | 19.02 (19.17) |
+| same4 | 64 | 4 | 5.12 | 5.15 | 0.99× | +0.03 | 0.07 | 1.00× | 4.91 (4.92) |
+| uniform | 256 | 32 | 37.44 | 37.43 | 1.00× | -0.02 | 1.01 | 0.99× | 37.66 (37.44) |
+| zipf | 256 | 32 | 41.67 | 41.04 | 1.02× | -0.63 | 0.92 | 1.05× | 39.68 (41.63) |
+| same4 | 256 | 4 | 21.83 | 21.78 | 1.00× | -0.04 | 0.42 | 1.00× | 20.95 (20.93) |
+| uniform | 1024 | 32 | 100.31 | 100.30 | 1.00× | -0.00 | 0.36 | 1.00× | 98.57 (98.55) |
+| zipf | 1024 | 32 | 105.06 | 105.08 | 1.00× | +0.02 | 0.53 | 1.00× | 100.99 (101.07) |
+| same4 | 1024 | 4 | 87.51 | 87.53 | 1.00× | +0.02 | 0.57 | 1.00× | 85.04 (85.23) |
+| uniform | 4096 | 32 | 379.22 | 379.14 | 1.00× | -0.08 | 3.14 | 1.00× | 369.17 (370.55) |
+| zipf | 4096 | 32 | 378.25 | 378.26 | 1.00× | +0.01 | 3.03 | 1.00× | 368.67 (368.73) |
+| same4 | 4096 | 4 | 353.79 | 353.69 | 1.00× | -0.10 | 1.63 | 1.00× | 342.24 (342.63) |
+
+- **Columns.** Spread = the larger of the two variants' p95 − p50. Bold rows settle the verdict.
+- **H2d is refuted, by one row.** Threshold 16 keeps the uniform T = 256 gain over 32 (1.42×,
+  needed 1.2×) and is faster than 8 at zipf T = 16 (1.07×) and uniform T = 64 (1.04×). But at zipf
+  T = 64 it is 0.56 ms slower than 8 (0.97×), beyond the 0.42 ms spread, and the rule allowed no
+  such row.
+- **The two methods disagree on that row.** The three gains show up in both columns; the zipf
+  T = 64 loss does not (0.97× interleaved, 1.01× back-to-back). So it may come from interleaving
+  and not from the kernels, but the cause is not established, and interleaved p50 decides.
+- **Threshold 16 is the best of the three tested.** Beyond the spread, it is slower than 32 in no
+  row and faster in 4; against 8 it is faster in 2 rows (4–7%) and slower in 1 (3%).
+- **Run-to-run.** V1 itself, same code and same session, has p50s up to 11% higher in the first
+  run than in the second (same4 T = 64: 5.73 vs 5.15 ms; uniform T = 256: 40.25 vs 37.43 ms).
+  Ratios across the two runs would be misleading.
+- **No V0 in this session.** The last comparison with V0 is the H2c session's, at threshold 8: V1
+  slower in all 21 rows.
+- **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 4.9e-6, normwise rel ≤ 1.4e-6. V1 vs
+  V1-sm8 and V1-sm32: normwise rel ≤ 1.5e-6 at every T.
