@@ -61,8 +61,9 @@ void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, 
                   int K, int N, cudaStream_t s);
 
 // Small-M threshold of the hybrid: experts with 1..small_m_max rows take the streaming kernel.
-// 8 since D-MoE-26 (one pass over the weights; 32 was D-MoE-24's estimate, measured too high).
-constexpr int kSmallMDefault = 8;
+// 16 since D-MoE-28 (at most two passes over the weights). 32 (D-MoE-24) measured too high and 8
+// (D-MoE-26) too low.
+constexpr int kSmallMDefault = 16;
 constexpr int kSmallMMax = 32;
 
 // V1 with the small-M path (D-MoE-24): the same contract as grouped_gemm, as two launches that

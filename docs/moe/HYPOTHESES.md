@@ -305,6 +305,46 @@ on a GPU. It tests the change itself, not V1 against V0.
   - **What it suggests.** A threshold of 16 should remove both slowdowns and keep most of the
     T = 256 gain. Untested; it needs its own hypothesis.
 
+## H2d: threshold 16 keeps threshold 8's gain without its slowdowns
+
+Pre-registered 2026-12-21, at the threshold-16 checkpoint (D-MoE-28), before the change has run
+on a GPU. It compares V1 with its own earlier thresholds, not with V0.
+
+- **Claim.** V1 with threshold 16 (experts with 1–16 rows take the streaming kernel, at most two
+  passes; larger experts take the tiled kernel) keeps the uniform T = 256 gain over threshold 32,
+  and removes the slowdowns H2c found at zipf T = 16 and uniform T = 64.
+- **Why it could hold (from the H2c session).** Moving experts with 9–12 rows to the tiled kernel
+  slowed uniform T = 64; moving larger ones sped up T = 256.
+- **Experiment.** Two runs over the usual grid (T ∈ {1, 4, 16, 64, 256, 1024, 4096} × uniform /
+  zipf s=1.2 / same4), 200 iterations, CUDA-event p50 / p95, L2 scrubbed, one pair of variants
+  per run: `--variants V1-sm32,V1 --stages` and `--variants V1-sm8,V1 --stages`. Run only after
+  `moe_cuda_test` passes on the T4 with the new checks.
+- **Measured quantity.** Speedup = p50(other) / p50(V1), interleaved. The back-to-back stage sums
+  are reported as a cross-check and do not decide.
+- **Decision rule (approved 2026-12-21).** Spread = the larger of the two variants' p95 − p50.
+  - H2d is **supported** if all of these hold:
+    - vs V1-sm32: at uniform T = 256 the speedup is ≥ 1.2× and larger than the spread;
+    - vs V1-sm8: uniform T = 64 and zipf T = 16 are both faster by more than their spread;
+    - in both runs, V1 is slower by more than the spread in no row.
+  - It is **refuted** otherwise.
+- **My prediction (estimate, made before any data): supported.**
+
+  | Row | vs threshold 32 | vs threshold 8 | Why |
+  |---|---|---|---|
+  | T ≤ 4 | 1.0× | 1.0× | at most 4 rows per expert: same code path |
+  | zipf T = 16 | 1.0× | about 1.06× | at most 16 rows per expert: same path as 32 |
+  | same4 T = 16 | 1.0× | about 1.0× | exactly 16 rows per expert |
+  | uniform T = 64 | 1.0× | about 1.03× | largest expert has 12 rows: same path as 32 |
+  | uniform T = 256 | about 1.5× | 1.0× | every expert has > 16 rows: same path as 8 |
+  | zipf T = 64, 256 | 1.05–1.2× | 1.0–1.05× | a mix of expert sizes |
+  | same4 T ≥ 64 | 1.0× | 1.0× | at least 64 rows per expert: tiled in all three |
+  | T ≥ 1024 | 1.0–1.05× | 1.0× | almost every expert is large |
+
+  - **Main risk: same4 T = 16 vs threshold 8.** In the H2c run streaming was 0.06 ms slower there,
+    against a spread of 0.07 ms. It could fail the no-slower condition narrowly.
+- **This is the last threshold test, whatever the result.** The remaining gap to V0 at small T is
+  weight-read speed (D-MoE-25), which a threshold cannot change.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

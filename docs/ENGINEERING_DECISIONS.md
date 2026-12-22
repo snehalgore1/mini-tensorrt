@@ -455,3 +455,16 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Next step (proposed, not started).** Threshold 16 as H2d. It needs comparisons against both 8
   and 32, one pair per run. V1 is still slower than V0 in every row, so this tunes V1; it does not
   close the weight-read gap of D-MoE-25.
+
+### D-MoE-28 · Small-M threshold 8 → 16, with V1-sm8 kept as an ablation (approved 2026-12-21)
+- **Why.** H2c measured 8 as too low and 32 as too high (D-MoE-27). 16 rows is two passes of the
+  streaming kernel.
+- **What changes.** `kSmallMDefault` = 16, so `V1` uses 16. New ablation variant `V1-sm8`;
+  `V1-sm32` stays. No change to either kernel's logic.
+- **Tests.** Every grouped case runs four ways: tiled, and the hybrid at 16, 8 and 32. The
+  threshold-edge case adds 16 and 17 rows, and a new GPT-OSS-size case puts 16 rows next to 17.
+  Whole-layer checks added for V1-sm8. Local checks: the clang CUDA type-check is clean; the host
+  emulator passes its named cases (with the 16 / 17 edges) and 300 random ones at thresholds 8,
+  16 and 32.
+- **Hypothesis.** H2d in `docs/moe/HYPOTHESES.md`, pre-registered before any data. It is the last
+  threshold test; profiling the streaming kernel's weight reads comes next.

@@ -178,7 +178,7 @@ breakdown is only in the stdout).
 
 ## MoE study, V1 small-M path (H2b)
 
-Superseded by the threshold-8 section below (D-MoE-26): `V1` now means threshold 8. To
+Superseded by the threshold sections below: `V1` now means threshold 16 (D-MoE-28). To
 reproduce the H2b run, use `--variants V0,V1-sm32`.
 
 V1 sent experts with ≤ 32 rows to a weight-streaming kernel (D-MoE-24); `V1-tiled` is the
@@ -223,7 +223,10 @@ command unchanged:
 
 ## MoE study, small-M threshold 8 (H2c)
 
-V1 now sends only experts with ≤ 8 rows (one pass over the weights) to the streaming kernel;
+Superseded by the threshold-16 section below (D-MoE-28): `V1` now means threshold 16. To
+reproduce the H2c run, use `--variants V1-sm32,V1-sm8`.
+
+V1 sent only experts with ≤ 8 rows (one pass over the weights) to the streaming kernel;
 `V1-sm32` is the previous V1 (threshold 32), kept for comparison (D-MoE-26). H2c is
 pre-registered in `docs/moe/HYPOTHESES.md`.
 
@@ -253,6 +256,43 @@ end with `0 failed`; the new checks have `V1-sm32` in their names. Then:
 from google.colab import files
 files.download('/content/bench_moe_cuda_sm8.csv')
 files.download('/content/bench_moe_cuda_sm8_v0.csv')
+```
+
+Paste the full output of 1, 3, the three sanitizer summaries, 4b and 4c. The stage breakdown is
+only in the stdout.
+
+## MoE study, small-M threshold 16 (H2d)
+
+V1 now sends experts with ≤ 16 rows (at most two passes over the weights) to the streaming
+kernel. `V1-sm8` and `V1-sm32` are the earlier thresholds, kept for comparison (D-MoE-28). H2d is
+pre-registered in `docs/moe/HYPOTHESES.md`; **both** runs below decide it.
+
+Run blocks **1, 2, 3 and the sanitizers** from the Milestone 1B section unchanged. Step 3 must
+end with `0 failed`; the new checks have `V1-sm8` in their names. Then:
+
+```bash
+# 4a. Smoke benchmark (seconds)
+!./build/backends/cuda/bench_moe_cuda --variants V1-sm8,V1 --T 16,64 --iters 20 --warmup 5
+```
+
+```bash
+# 4b. H2d, part 1: threshold 32 vs 16
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!./build/backends/cuda/bench_moe_cuda --variants V1-sm32,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_sm16_vs32.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```bash
+# 4c. H2d, part 2: threshold 8 vs 16
+!./build/backends/cuda/bench_moe_cuda --variants V1-sm8,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/bench_moe_cuda_sm16_vs8.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```python
+# 5. Download both CSVs (/content is wiped on disconnect)
+from google.colab import files
+files.download('/content/bench_moe_cuda_sm16_vs32.csv')
+files.download('/content/bench_moe_cuda_sm16_vs8.csv')
 ```
 
 Paste the full output of 1, 3, the three sanitizer summaries, 4b and 4c. The stage breakdown is

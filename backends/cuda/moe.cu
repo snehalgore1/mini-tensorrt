@@ -341,7 +341,7 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
 
 // ---- V1 small-M path (D-MoE-24) -------------------------------------------------------------
 // One block per (128-column slab, expert); only experts with 1..max_m rows do work (max_m is
-// the hybrid's threshold, kSmallMDefault = 8 since D-MoE-26; at most kSmallMMax = 32). The
+// the hybrid's threshold, kSmallMDefault = 16 since D-MoE-28; at most kSmallMMax = 32). The
 // expert's rows are processed kSR at a time. Per pass, K is walked in tiles of kSKT: the block
 // stages the kSR A rows of the tile in shared memory, then warp w handles tile rows
 // [w*32, w*32+32): each lane reads 4 columns of W as one float4 per k and updates kSR x 4
