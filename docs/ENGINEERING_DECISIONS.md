@@ -440,3 +440,18 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Hypothesis.** H2c in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
 - **Not in this change.** The weight-read speed of the streaming kernel at T ≤ 4 (D-MoE-25), which
   needs a profile first.
+
+### D-MoE-27 · Threshold 8 measured: too low; 9–16 rows belong on the streaming kernel
+- **Result.** H2c refuted (HYPOTHESES.md, RESULTS.md "small-M threshold 8 vs 32"). Against
+  threshold 32, threshold 8 is 1.51× faster at uniform T = 256 (1.32× back-to-back), but slower
+  beyond the spread at zipf T = 16 (0.94×) and uniform T = 64 (0.97×). Tests 213/213; all three
+  sanitizers clean.
+- **Correction to H2c's caveat.** It said any cutoff from 8 to 16 should perform about the same.
+  That is wrong: moving experts with 9–12 rows to the tiled kernel made uniform T = 64 slower.
+- **Measurement finding.** The order effect also appears between two V1 variants when their times
+  differ: up to 8% between p50 and the stage sum at T = 16–256. Both methods stay in the tables.
+- **State of the code.** The default stays 8 (`kSmallMDefault`) until 16 is measured. No timing
+  claim is made for 16.
+- **Next step (proposed, not started).** Threshold 16 as H2d. It needs comparisons against both 8
+  and 32, one pair per run. V1 is still slower than V0 in every row, so this tunes V1; it does not
+  close the weight-read gap of D-MoE-25.

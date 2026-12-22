@@ -274,6 +274,37 @@ on a GPU. It tests the change itself, not V1 against V0.
   - **Caveat on the value 8.** It comes from two measured points (16 rows tie, ~32 lose), not a
     sweep; 8 is the one-pass point, and anything from 8 to 16 should perform about the same.
 
+- **Verdict: refuted** (threshold-8 session 1, 2026-12-21; approved 2026-12-21). The speedup at
+  uniform T = 256 is real, but two rows are slower by more than their spread.
+  - **Run.** Colab T4 (sm_75, 40 SMs), driver 580.82.07, CUDA 13.0, sha `e1fce85`. Clocks before:
+    1590 MHz SM / 5000 MHz memory, 76 °C, 41.7 W; after: 1590 / 5000 MHz, 76 °C, 42.2 W.
+  - **Correctness gate.** `moe_cuda_test` 213 passed, 0 failed. memcheck, racecheck and synccheck
+    each report 0 errors.
+  - **Rows that settle it** (speedup = p50(V1-sm32) / p50(V1)):
+
+    | Routing | T | V1-sm32 p50 (ms) | V1 p50 (ms) | Speedup | Spread (ms) | Back-to-back | Condition |
+    |---|---|---|---|---|---|---|---|
+    | uniform | 256 | 52.79 | 34.91 | 1.51× | 0.76 | 1.32× | ≥ 1.2×: met |
+    | zipf | 16 | 10.79 | 11.44 | 0.94× | 0.19 | 0.97× | not slower: **failed** |
+    | uniform | 64 | 21.97 | 22.68 | 0.97× | 0.25 | 0.93× | not slower: **failed** |
+
+    The other 18 rows are faster or within their spread.
+  - **Against the prediction.**
+    - T ≤ 4, predicted 1.0×: **held**.
+    - uniform T = 256, predicted about 1.5×: **held** interleaved (1.51×), 1.32× back-to-back.
+    - zipf T = 256, predicted 1.05–1.1×: slightly better, 1.15× (1.06× back-to-back).
+    - same4 T = 16 and T = 64 uniform / zipf, predicted 1.0–1.1×: same4 (1.01×) and zipf (1.10×)
+      **held**, uniform T = 64 (0.97×) was **wrong**.
+    - T ≥ 1024, predicted 1.0×: **held**, except zipf T = 1024 at 1.04×, where some experts
+      evidently still have 9–32 rows.
+    - zipf T = 16 had no prediction. It should have had one.
+  - **What the prediction missed.** I generalized a tie at exactly 16 rows (same4, T = 16) to all of
+    9–16. The tiled kernel costs the same for any expert with 1–64 rows, and so do two streaming
+    passes for 9–16 rows, but the tie was within noise and hid a small streaming advantage. At
+    uniform T = 64 the only experts moved have 9–12 rows, and the row got slower.
+  - **What it suggests.** A threshold of 16 should remove both slowdowns and keep most of the
+    T = 256 gain. Untested; it needs its own hypothesis.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

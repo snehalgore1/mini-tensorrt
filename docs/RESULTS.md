@@ -827,3 +827,95 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
   - Make the streaming kernel read weights at least as fast as cuBLAS at T ≤ 4 (more loads in
     flight per thread; better SM balance: gemm2 at T = 1 is 92 working blocks on 40 SMs). Without
     that, V1 cannot beat V0 at small T, because the sync it removes is worth ~0.01 ms.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): small-M threshold 8 vs 32, H2c
+
+- **What was run.** The same layer and grid as the H2b run, at sha `e1fce85`. `V1` now sends
+  experts with 1–8 rows to the streaming kernel; `V1-sm32` is the previous V1, threshold 32
+  (D-MoE-26). Everything else is identical.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0.
+  Clocks not lockable. Before the H2c run: 1590 MHz SM / 5000 MHz memory, 76 °C, 41.7 W. After
+  it: 76 °C, 42.2 W. After the V0 run: 75 °C, 42.9 W, same clocks.
+- **Commands** (`colab/README.md`, "MoE study, small-M threshold 8 (H2c)"), 200 iterations after
+  20 warm-up, L2 scrubbed:
+  - `bench_moe_cuda --variants V1-sm32,V1 --stages` decides H2c.
+  - `bench_moe_cuda --variants V0,V1 --stages` shows where V1 stands against V0.
+- **Correctness gate.** `moe_cuda_test` 213/213 at `e1fce85`. memcheck, racecheck and synccheck
+  each report 0 errors.
+- **Repeats.** One session. Compare timings only within it.
+- **Raw data.** `docs/moe/data/bench_moe_cuda_sm8_s1.csv`, `bench_moe_cuda_sm8_v0_s1.csv`, and
+  the matching `_stdout.txt` files.
+
+**V1-sm32 vs V1 (decides H2c).** Above 1 means threshold 8 is faster.
+
+| Routing | T | U | V1-sm32 p50 (ms) | V1 p50 (ms) | V1-sm32 / V1, interleaved | V1 − V1-sm32 (ms) | Spread (ms) | Back-to-back stage sums | V1 GEMM ms (V1-sm32) |
+|---|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 2.02 | 2.02 | 1.00× | +0.00 | 0.99 | 1.01× | 1.94 (1.96) |
+| zipf | 1 | 4 | 2.02 | 2.02 | 1.00× | -0.00 | 0.99 | 1.00× | 1.95 (1.95) |
+| same4 | 1 | 4 | 2.02 | 2.02 | 1.00× | +0.00 | 0.97 | 1.00× | 1.95 (1.94) |
+| uniform | 4 | 14 | 6.57 | 6.57 | 1.00× | -0.00 | 0.03 | 1.00× | 6.49 (6.49) |
+| zipf | 4 | 9 | 4.39 | 4.39 | 1.00× | +0.00 | 0.30 | 1.00× | 4.32 (4.33) |
+| same4 | 4 | 4 | 2.10 | 2.10 | 1.00× | -0.00 | 0.97 | 1.00× | 2.03 (2.02) |
+| uniform | 16 | 27 | 12.72 | 12.72 | 1.00× | +0.00 | 0.19 | 1.00× | 12.78 (12.78) |
+| zipf | 16 | 21 | 10.79 | 11.44 | **0.94×** | +0.65 | 0.19 | 0.97× | 11.17 (10.81) |
+| same4 | 16 | 4 | 4.36 | 4.30 | 1.01× | -0.06 | 0.07 | 0.95× | 4.34 (4.13) |
+| uniform | 64 | 32 | 21.97 | 22.68 | **0.97×** | +0.71 | 0.25 | 0.93× | 22.97 (21.35) |
+| zipf | 64 | 31 | 20.70 | 18.76 | 1.10× | -1.93 | 0.41 | 1.03× | 19.39 (19.92) |
+| same4 | 64 | 4 | 5.19 | 5.19 | 1.00× | +0.00 | 0.08 | 1.00× | 4.99 (4.99) |
+| uniform | 256 | 32 | 52.79 | 34.91 | **1.51×** | -17.88 | 0.76 | 1.32× | 37.34 (49.61) |
+| zipf | 256 | 32 | 44.31 | 38.60 | 1.15× | -5.71 | 0.71 | 1.06× | 39.43 (41.75) |
+| same4 | 256 | 4 | 19.91 | 19.91 | 1.00× | -0.00 | 0.23 | 0.99× | 18.97 (18.86) |
+| uniform | 1024 | 32 | 95.19 | 95.20 | 1.00× | +0.01 | 0.74 | 1.00× | 92.89 (92.97) |
+| zipf | 1024 | 32 | 101.01 | 97.08 | 1.04× | -3.93 | 1.01 | 1.03× | 94.60 (97.67) |
+| same4 | 1024 | 4 | 82.38 | 82.27 | 1.00× | -0.11 | 0.52 | 1.00× | 79.58 (79.71) |
+| uniform | 4096 | 32 | 355.45 | 355.46 | 1.00× | +0.00 | 1.16 | 1.00× | 344.03 (343.69) |
+| zipf | 4096 | 32 | 351.30 | 352.24 | 1.00× | +0.93 | 2.12 | 1.00× | 340.33 (340.15) |
+| same4 | 4096 | 4 | 328.59 | 328.58 | 1.00× | -0.01 | 1.12 | 1.00× | 316.55 (316.73) |
+
+- **Columns.** Spread = the larger of the two variants' p95 − p50. Bold rows settle the verdict.
+- **H2c is refuted.** uniform T = 256 passes (1.51×, needed 1.2×), but zipf T = 16 (0.94×) and
+  uniform T = 64 (0.97×) are slower by more than their spread, and the rule allowed no such
+  row. The back-to-back sums agree on all three: 1.32×, 0.97×, 0.93×.
+- **For 9–16 rows per expert, two streaming passes match or beat the tiled kernel.** In the
+  uniform T = 64 routing (rebuilt on the host from the benchmark's generator and seed), 14 of 32
+  experts have 9–12 rows and none has more, so those are the only experts the change moved. At
+  exactly 16 rows (same4, T = 16) the interleaved p50s tie (1.01×, inside the spread) and the
+  stage sums favour streaming (0.95×).
+- **Above that, the tiled kernel wins**, which is where the T = 256 gain comes from.
+- **Order effect.** It is smaller than against V0 but not gone: at T = 16–256, where the
+  variants differ, V1's p50 is up to 8% below its stage sum and V1-sm32's up to 5% above. The
+  uniform T = 256 speedup is therefore 1.3–1.5×, not a settled 1.5×.
+
+**V0 vs V1 (reported, does not decide H2c).** Above 1 would mean V1 is faster.
+
+| Routing | T | U | V0 p50 (ms) | V1 p50 (ms) | V0 / V1, interleaved | V1 − V0 (ms) | Spread (ms) | Back-to-back stage sums | V1 GEMM ms (V0) |
+|---|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.80 | 2.00 | 0.90× | +0.20 | 1.01 | 0.90× | 1.94 (1.73) |
+| zipf | 1 | 4 | 1.80 | 2.01 | 0.90× | +0.20 | 0.92 | 0.90× | 1.93 (1.73) |
+| same4 | 1 | 4 | 1.81 | 1.99 | 0.91× | +0.19 | 0.63 | 0.91× | 1.91 (1.73) |
+| uniform | 4 | 14 | 6.09 | 6.44 | 0.95× | +0.35 | 0.02 | 0.94× | 6.37 (6.00) |
+| zipf | 4 | 9 | 3.88 | 4.35 | 0.89× | +0.47 | 0.02 | 0.90× | 4.25 (3.81) |
+| same4 | 4 | 4 | 1.72 | 2.12 | 0.81× | +0.40 | 0.95 | 0.81× | 2.05 (1.64) |
+| uniform | 16 | 27 | 11.33 | 12.52 | 0.90× | +1.19 | 0.15 | 0.91× | 12.42 (11.27) |
+| zipf | 16 | 21 | 9.20 | 11.61 | 0.79× | +2.41 | 0.24 | 0.82× | 11.32 (9.23) |
+| same4 | 16 | 4 | 2.20 | 4.71 | 0.47× | +2.51 | 0.51 | 0.54× | 4.45 (2.31) |
+| uniform | 64 | 32 | 16.63 | 28.31 | 0.59× | +11.68 | 1.54 | 0.98× | 23.79 (23.20) |
+| zipf | 64 | 31 | 15.16 | 21.09 | 0.72× | +5.92 | 1.10 | 0.87× | 19.48 (16.93) |
+| same4 | 64 | 4 | 3.73 | 5.75 | 0.65× | +2.01 | 0.19 | 0.85× | 5.07 (4.23) |
+| uniform | 256 | 32 | 24.28 | 41.69 | 0.58× | +17.41 | 1.04 | 0.76× | 36.34 (27.27) |
+| zipf | 256 | 32 | 25.96 | 44.15 | 0.59× | +18.19 | 0.84 | 0.74× | 39.13 (28.84) |
+| same4 | 256 | 4 | 14.71 | 22.19 | 0.66× | +7.48 | 0.74 | 0.81× | 19.17 (15.42) |
+| uniform | 1024 | 32 | 74.55 | 101.36 | 0.74× | +26.81 | 1.51 | 0.85× | 92.51 (77.94) |
+| zipf | 1024 | 32 | 71.27 | 102.09 | 0.70× | +30.82 | 1.71 | 0.77× | 94.52 (71.96) |
+| same4 | 1024 | 4 | 59.73 | 90.04 | 0.66× | +30.30 | 1.00 | 0.81× | 79.16 (63.16) |
+| uniform | 4096 | 32 | 251.45 | 357.04 | 0.70× | +105.59 | 1.88 | 0.72× | 343.33 (243.50) |
+| zipf | 4096 | 32 | 268.43 | 355.96 | 0.75× | +87.53 | 1.39 | 0.77× | 340.54 (259.83) |
+| same4 | 4096 | 4 | 256.46 | 336.37 | 0.76× | +79.92 | 1.42 | 0.80× | 316.22 (251.60) |
+
+- **V1 is still slower than V0 in all 21 rows**, by both methods: 0.47–0.95× interleaved,
+  0.54–0.98× back-to-back.
+- **The two methods disagree most at uniform T = 64** (0.59× vs 0.98×): V0's p50 is 29% below
+  its stage sum and V1's 18% above. The cause is still not established (D-MoE-25), so ratios
+  against V0 at T = 64–1024 need both columns.
+- **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 5.1e-6, normwise rel ≤ 1.4e-6. V1 vs V0
+  normwise rel ≤ 1.8e-6 at every T.
