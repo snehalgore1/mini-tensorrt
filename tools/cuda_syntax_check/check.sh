@@ -13,7 +13,8 @@ cd "$ROOT"
 F=(-std=c++17 -include "$STUB/cuda_runtime.h" -I"$STUB" -I. -Iinclude -Wall -Wextra
    -fsyntax-only '-DMTRT_GOLDENS_DIR="x"')
 rc=0
-for f in backends/cuda/moe.cu backends/cuda/moe_cuda_test.cu backends/cuda/bench_moe_cuda.cu; do
+for f in backends/cuda/moe.cu backends/cuda/moe_cuda_test.cu backends/cuda/bench_moe_cuda.cu \
+         backends/cuda/bench_weight_read.cu; do
   for pass in "--cuda-host-only" "--cuda-device-only --cuda-gpu-arch=sm_75"; do
     # shellcheck disable=SC2086
     out=$(clang++ -x cuda $pass -nocudainc -nocudalib "${F[@]}" "$f" 2>&1 | grep -E "error|warning")

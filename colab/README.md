@@ -297,3 +297,69 @@ files.download('/content/bench_moe_cuda_sm16_vs8.csv')
 
 Paste the full output of 1, 3, the three sanitizer summaries, 4b and 4c. The stage breakdown is
 only in the stdout.
+
+## MoE study, weight-read diagnosis (H2e)
+
+Measures why V1 reads the expert weights slower than cuBLAS at small T (D-MoE-30). V1 is not
+changed. H2e is pre-registered in `docs/moe/HYPOTHESES.md`; **step 4 decides it**, step 5 only
+explains it.
+
+Run block **1** from the Milestone 1B section, then:
+
+```bash
+# 2. Build (adds bench_weight_read), and record the ECC setting
+%cd /content
+!rm -rf mini-tensorrt
+!git clone --branch feature/moe https://github.com/snehalgore1/mini-tensorrt.git
+%cd mini-tensorrt
+!git log --oneline -1
+!cmake -B build -DCMAKE_BUILD_TYPE=Release -DMTRT_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 > /dev/null
+!cmake --build build -j2 --target bench_weight_read bench_moe_cuda 2>&1 | tail -5
+!nvidia-smi --query-gpu=ecc.mode.current --format=csv
+```
+
+```bash
+# 3. Correctness: must end with "24 passed, 0 failed -> all passed", and 0 errors twice
+!./build/backends/cuda/bench_weight_read --check
+!compute-sanitizer --tool memcheck  ./build/backends/cuda/bench_weight_read --check | tail -2
+!compute-sanitizer --tool racecheck ./build/backends/cuda/bench_weight_read --check | tail -2
+```
+
+```bash
+# 4. H2e
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+!./build/backends/cuda/bench_weight_read --sha $(git rev-parse --short HEAD) --csv /content/bench_weight_read.csv
+!nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader
+```
+
+```bash
+%%bash
+# 5. Profiler. ERR_NVGPUCTRPERM means Colab blocks the hardware counters: skip this step.
+cd /content/mini-tensorrt/build/backends/cuda
+NCU=$(command -v ncu || ls /usr/local/cuda*/bin/ncu /opt/nvidia/nsight-compute/*/ncu 2>/dev/null | head -1)
+echo "ncu: ${NCU:-not found}"; "$NCU" --version | tail -1
+S="--clock-control none --section SpeedOfLight --section MemoryWorkloadAnalysis --section Occupancy
+   --section LaunchStats --section SchedulerStats --section WarpStateStats"
+M="dram__bytes_read.sum,dram__bytes_read.sum.per_second,sm__cycles_active.min,sm__cycles_active.avg,sm__cycles_active.max,group:smsp__pcsamp_warp_stall_reasons"
+ONE="--routing same4 --T 1 --iters 1 --warmup 0 --check-max-T 0"
+# V1's streaming kernel: gemm1, then gemm2
+"$NCU" $S --metrics $M -k "regex:small_m_gemm_k" -c 2 --log-file /content/ncu_v1.txt \
+  ./bench_moe_cuda --variants V1 $ONE > /dev/null
+# V0's cuBLAS kernels: the router, then 4 x gemm1 and 4 x gemm2 if each SGEMM is one kernel
+"$NCU" $S --metrics $M -k 'regex:^(?!rmsnorm|add_|topk|dispatch|gather|swiglu|combine)' -c 9 \
+  --log-file /content/ncu_v0.txt ./bench_moe_cuda --variants V0 $ONE > /dev/null
+# The benchmark's own kernels: A, C, D2, D4, B-copy
+"$NCU" $S --metrics $M -k "regex:^wr_" -c 5 --log-file /content/ncu_wr.txt \
+  ./bench_weight_read --shape gemm1 --U 4 --iters 1 --warmup 0 --b2b 0 > /dev/null
+grep -hE "ERROR|ERR_|WARNING" /content/ncu_*.txt | sort | uniq -c | head; wc -l /content/ncu_*.txt
+```
+
+```python
+# 6. Download the results (/content is wiped on disconnect)
+import glob
+from google.colab import files
+for f in ['/content/bench_weight_read.csv'] + sorted(glob.glob('/content/ncu_*.txt')):
+    files.download(f)
+```
+
+Send back the downloaded files, plus the notebook or the printed output of every step.

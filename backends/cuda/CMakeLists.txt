@@ -63,3 +63,8 @@ target_compile_definitions(moe_cuda_test PRIVATE
 add_executable(bench_moe_cuda bench_moe_cuda.cu)
 target_include_directories(bench_moe_cuda PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(bench_moe_cuda PRIVATE mtrt_cuda)
+
+# MoE track, H2e diagnosis: how fast V1's small-M kernel, its variants and cuBLAS read weights.
+add_executable(bench_weight_read bench_weight_read.cu)
+target_include_directories(bench_weight_read PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(bench_weight_read PRIVATE mtrt_cuda)

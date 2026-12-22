@@ -373,6 +373,68 @@ on a GPU. It compares V1 with its own earlier thresholds, not with V0.
     interleaved p50 decide, so the verdict stands.
   - **What follows.** 16 stays the default (D-MoE-29), and there are no more threshold tests.
 
+## H2e: V1's small-M kernel is limited by too few weight reads in flight
+
+Pre-registered 2026-12-21, at the weight-read diagnosis checkpoint (D-MoE-30), before the
+benchmark has run on a GPU. It asks why V1 loses to V0 at small T. It changes nothing in V1.
+
+- **Claim.** With one row per expert, the streaming kernel is held back by how many weight reads
+  an SM has in flight, not by the memory itself and not by its arithmetic.
+- **Why it could hold.**
+  - From the code: a block uses 40 KB of shared memory (8 KB of A rows, 32 KB for the final sum),
+    and the T4 allows 64 KB per SM. So one block runs per SM: 8 warps of a possible 32.
+  - From the H2d session at T = 1 (derived): gemm1 has 180 working blocks and gemm2 92, on 40 SMs,
+    so 5 and 3 rounds. Both take about 0.25 ms per round (1.25 / 5 and 0.73 / 3), as if each
+    block ran at a fixed speed. At T = 4 the fit is looser (0.26–0.27 ms). A hint, not evidence.
+- **Experiment.** `bench_weight_read`: seven kernels read the same weights, one row per expert.
+  200 iterations in a freshly shuffled order, CUDA-event p50 / p95, L2 scrubbed.
+
+  | Kernel | What it is |
+  |---|---|
+  | A | read only, 4 blocks per SM: the fastest read we can write |
+  | B | V1's path, unchanged |
+  | B-copy | a copy of B's kernel inside the benchmark (control) |
+  | C | B-copy without the math: same loads, staging and barriers |
+  | D2, D4 | C with less shared memory, so 2 or 4 blocks fit per SM |
+  | E | cuBLAS, one SGEMM per expert, as in V0 |
+
+- **Decision rule (approved 2026-12-21).** Only gemm1 with 4 experts decides (T = 1, same4). H2e is
+  **supported** if all three hold on interleaved p50, and **refuted** otherwise:
+  1. B / A ≥ 1.10×: there is room to improve.
+  2. C / D ≥ 1.10×, by more than the spread (the larger of the two p95 − p50): more reads in
+     flight help.
+  3. B / C < 1.10×: the math is not the main cost.
+- **Details fixed after approval, before any data.**
+  - D is the faster of D2 and D4 by p50.
+  - The run is **inconclusive**, not a verdict, if B and B-copy differ by more than 5% (C and D
+    would then say nothing about B), or if the CUDA runtime does not report 1 / 1 / 2 / 4 blocks
+    per SM for B-copy / C / D2 / D4.
+  - If E is faster than A, A is not a ceiling. Rule 1 still applies as written, and the write-up
+    says so.
+- **Known weakness of the deciding row.** 180 blocks over 80 or 160 slots still leave a last round
+  of 20 blocks, which hides part of any gain from D. The same kernels also run with all 32 experts
+  (1440 blocks), where that tail is negligible. Those rows and gemm2 are reported and do not
+  decide.
+- **Profiler.** If Colab allows hardware counters, Nsight Compute adds DRAM bytes and bandwidth, warp
+  stall reasons and the SM balance for V1's and cuBLAS's kernels. It explains; it does not decide.
+- **My prediction (estimate, made before any data): supported, with moderate confidence.**
+
+  | Ratio | gemm1, 4 experts (decides) | gemm1, 32 experts |
+  |---|---|---|
+  | B / B-copy (control) | 1.0× | 1.0× |
+  | B / A | 1.2–1.35× | 1.2–1.35× |
+  | C / best D | 1.10–1.2× | 1.2–1.3× |
+  | B / C | 1.0–1.05× | 1.0–1.05× |
+  | B / E | about 1.18× (217 vs 251 GB/s in the H2c session) | about 1.15× |
+
+  - **Main risk:** rule 2, because of the 20-block tail.
+- **What each result leads to** (each would be its own plan and commit).
+  - Supported: shrink the kernel's shared memory so more blocks fit per SM.
+  - Refuted by rule 2, with D helping at 32 experts: balance the work over the SMs first.
+  - Refuted by rule 3: rework the inner loop.
+  - Refuted by rule 1: the kernel is near what this T4 can read. Stop, and write up why V1 cannot
+    win at small T.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

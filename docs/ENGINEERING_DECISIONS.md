@@ -486,3 +486,27 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   same code. Only ratios within one interleaved run are used.
 - **Next step (proposed, not started).** Profile the streaming kernel's weight reads. That is the
   gap to V0 at small T (D-MoE-25), and no threshold changes it.
+
+### D-MoE-30 · Weight-read diagnosis before touching the streaming kernel (approved 2026-12-21)
+- **Why.** At small T, V1 loses to V0 on weight-read speed (D-MoE-25), and threshold tuning is over
+  (D-MoE-29). The profile-before-optimizing rule asks for a cause before a kernel change.
+- **What is added.** `backends/cuda/bench_weight_read.cu`, a measurement tool. V1, V0 and
+  `moe.cu` are unchanged. It times V1's path, cuBLAS, a read-only ceiling, and copies of V1's kernel
+  that change one thing at a time: the math, or how many blocks fit on an SM.
+- **Why a timing benchmark and not only a profiler.** Nsight Compute needs permission to read
+  hardware counters, and we could not confirm that Colab grants it. The benchmark decides H2e; the
+  profiler explains it if it runs.
+- **Profiler clocks.** `ncu` locks the GPU to its base clocks by default. The commands use
+  `--clock-control none`, so its numbers are taken at the same clocks as every other benchmark here.
+- **B-copy is a control.** V1's kernel is private to `moe.cu`, so the variants start from a copy. The
+  copy must match V1 bitwise, and within 5% in time, or the run is inconclusive.
+- **Order.** Seven kernels per iteration breaks the two-variants rule of D-MoE-23. Each iteration
+  shuffles the order instead, so no kernel always follows the same one, and `--b2b` times each
+  kernel alone as a cross-check.
+- **Checks.** The read-only kernels return integer sums of the weight bits that must equal the
+  host's, so a skipped or repeated weight fails the run before any timing.
+  Local: the clang CUDA type-check is clean. The same source, with only the launch syntax
+  rewritten, also runs under a 256-thread host emulator: 24/24 checks pass, no shared-memory
+  overrun, and four seeded bugs (skipped weight, double-counted weight, dropped read, short A
+  staging) are all caught. Not run on a GPU yet.
+- **Hypothesis.** H2e in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
