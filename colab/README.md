@@ -265,7 +265,8 @@ only in the stdout.
 
 V1 now sends experts with ≤ 16 rows (at most two passes over the weights) to the streaming
 kernel. `V1-sm8` and `V1-sm32` are the earlier thresholds, kept for comparison (D-MoE-28). H2d is
-pre-registered in `docs/moe/HYPOTHESES.md`; **both** runs below decide it.
+pre-registered in `docs/moe/HYPOTHESES.md`; **both** runs below decide it. Since D-MoE-32, `V1`
+also differs in block width at T ≤ 4: to reproduce the H2d run, use `V1-wide` in place of `V1`.
 
 Run blocks **1, 2, 3 and the sanitizers** from the Milestone 1B section unchanged. Step 3 must
 end with `0 failed`; the new checks have `V1-sm8` in their names. Then:
@@ -319,7 +320,8 @@ Run block **1** from the Milestone 1B section, then:
 ```
 
 ```bash
-# 3. Correctness: must end with "24 passed, 0 failed -> all passed", and 0 errors twice
+# 3. Correctness: must end with "32 passed, 0 failed -> all passed" (24 before D-MoE-32), and 0
+#    errors twice
 !./build/backends/cuda/bench_weight_read --check
 !compute-sanitizer --tool memcheck  ./build/backends/cuda/bench_weight_read --check | tail -2
 !compute-sanitizer --tool racecheck ./build/backends/cuda/bench_weight_read --check | tail -2
@@ -363,3 +365,90 @@ for f in ['/content/bench_weight_read.csv'] + sorted(glob.glob('/content/ncu_*.t
 ```
 
 Send back the downloaded files, plus the notebook or the printed output of every step.
+
+## MoE study, balancing the SMs (H2f)
+
+At T ≤ 4, V1's streaming kernel now works in 64-column blocks and launches fewer for unused experts
+(D-MoE-32). `V1-wide` keeps the 128-column blocks for comparison. H2f is pre-registered in
+`docs/moe/HYPOTHESES.md`; **steps 4 and 5 decide it**, step 6 only explains it.
+
+Everything printed also goes to `/content/h2f_log.txt`, which step 7 downloads.
+
+Run block **1** from the Milestone 1B section, then:
+
+```bash
+# 2. Build, and record the commit and the ECC setting
+%cd /content
+!rm -rf mini-tensorrt
+!git clone --branch feature/moe https://github.com/snehalgore1/mini-tensorrt.git
+%cd mini-tensorrt
+!git log --oneline -1 | tee /content/h2f_log.txt
+!cmake -B build -DCMAKE_BUILD_TYPE=Release -DMTRT_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 > /dev/null
+!cmake --build build -j2 --target moe_cuda_test bench_weight_read bench_moe_cuda 2>&1 | tail -5
+!nvidia-smi --query-gpu=ecc.mode.current --format=csv | tee -a /content/h2f_log.txt
+```
+
+```bash
+%%bash
+# 3. Correctness. Must show "375 passed, 0 failed", "32 passed, 0 failed", and 0 errors five times.
+cd /content/mini-tensorrt/build/backends/cuda
+SAN=$(command -v compute-sanitizer || echo /usr/local/cuda/bin/compute-sanitizer)
+{
+  ./moe_cuda_test | grep -E "FAIL|passed"
+  ./bench_weight_read --check | grep -E "FAIL|passed"
+  for t in memcheck racecheck synccheck; do
+    echo "$t moe_cuda_test"; $SAN --tool $t ./moe_cuda_test | tail -2; done
+  for t in memcheck racecheck; do
+    echo "$t bench_weight_read"; $SAN --tool $t ./bench_weight_read --check | tail -2; done
+} 2>&1 | tee -a /content/h2f_log.txt
+```
+
+Stop here if anything failed, and send the log.
+
+```bash
+%%bash
+# 4. H2f rule 1: the kernel alone, 128 against 64 columns
+cd /content/mini-tensorrt
+Q="nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader"
+{ $Q
+  ./build/backends/cuda/bench_weight_read --sha $(git rev-parse --short HEAD) --csv /content/h2f_weight_read.csv
+  $Q; } 2>&1 | tee -a /content/h2f_log.txt
+```
+
+```bash
+%%bash
+# 5. H2f rule 2: the whole layer, old width against new. Then V0 against V1 (does not decide).
+cd /content/mini-tensorrt
+Q="nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader"
+B="./build/backends/cuda/bench_moe_cuda --T 1,4,16 --stages --sha $(git rev-parse --short HEAD)"
+{ $Q
+  $B --variants V1-wide,V1 --csv /content/h2f_wide_v1.csv
+  $Q
+  $B --variants V0,V1 --csv /content/h2f_v0_v1.csv
+  $Q; } 2>&1 | tee -a /content/h2f_log.txt
+```
+
+```bash
+%%bash
+# 6. Profiler: SM balance of V1's streaming kernel at T = 1, new width and old
+cd /content/mini-tensorrt/build/backends/cuda
+NCU=$(command -v ncu || ls /usr/local/cuda*/bin/ncu /opt/nvidia/nsight-compute/*/ncu 2>/dev/null | head -1)
+S="--clock-control none --section SpeedOfLight --section MemoryWorkloadAnalysis --section Occupancy
+   --section LaunchStats --section SchedulerStats --section WarpStateStats"
+M="dram__bytes_read.sum,dram__bytes_read.sum.per_second,sm__cycles_active.min,sm__cycles_active.avg,sm__cycles_active.max,group:smsp__pcsamp_warp_stall_reasons"
+for v in V1 V1-wide; do
+  "$NCU" $S --metrics $M -k "regex:small_m_gemm_k" -c 2 --log-file /content/h2f_ncu_$v.txt \
+    ./bench_moe_cuda --variants $v --routing same4 --T 1 --iters 1 --warmup 0 --check-max-T 0 > /dev/null
+done
+grep -hE "ERROR|ERR_|WARNING" /content/h2f_ncu_*.txt | sort | uniq -c | head; wc -l /content/h2f_ncu_*.txt
+```
+
+```python
+# 7. Download the results (/content is wiped on disconnect)
+import glob
+from google.colab import files
+for f in sorted(glob.glob('/content/h2f_*')):
+    files.download(f)
+```
+
+Send back the six downloaded files. Nothing needs to be pasted.

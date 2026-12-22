@@ -11,11 +11,13 @@
 //   4. Whole layer, V0 and V0-oracle: out vs golden (term-magnitude gate), V0 == V0-oracle
 //      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing.
 //   5. The V1 expert GEMMs -- tiled (V1-tiled, D-MoE-22) and hybrid with the small-M path at
-//      three thresholds (V1: 16, D-MoE-28; V1-sm8; V1-sm32) -- vs a host double reference
-//      on random segmentations (empty experts, tile-crossing segments, small-M threshold edges
-//      m = 1/8/9/16/17/32/33, small and large experts in one call, K tail, partial column tiles,
-//      Tk = 1, E = 128, GPT-OSS shapes), output poisoned, two runs bitwise equal. V1-tiled and
-//      V1 are also checked on the golden stage inputs (1.); all four as whole layers (4.).
+//      three thresholds (V1: 16, D-MoE-28; V1-sm8; V1-sm32) and two block widths (64 and 128
+//      columns, D-MoE-32; V1-wide = 128 always) -- vs a host double reference on random
+//      segmentations (empty experts, tile-crossing segments, small-M threshold edges
+//      m = 1/8/9/16/17/32/33, small and large experts in one call, fewer rows than experts,
+//      K tail, partial column tiles, Tk = 1, E = 128, GPT-OSS shapes), output poisoned, two runs
+//      bitwise equal, and V1 must take the width its row count calls for. V1-tiled and V1 are
+//      also checked on the golden stage inputs (1.); all but the forced width as whole layers (4.).
 //
 // Run: ./build/backends/cuda/moe_cuda_test   (exit 0 = all pass). Also under compute-sanitizer.
 
@@ -385,7 +387,8 @@ void layer_case(const std::string& c) {
   CK(cudaStreamSynchronize(layer.stream()));
   report(c + ": V1-tiled repeat bitwise identical",
          layer.download_f(layer.buffers().out, n) == out_v1t);
-  for (cuda::MoEVariant v : {cuda::MoEVariant::kV1Sm8, cuda::MoEVariant::kV1Sm32}) {
+  for (cuda::MoEVariant v : {cuda::MoEVariant::kV1Sm8, cuda::MoEVariant::kV1Sm32,
+                             cuda::MoEVariant::kV1Wide}) {
     const std::string name = cuda::variant_name(v);
     layer.enqueue(v);
     CK(cudaStreamSynchronize(layer.stream()));
@@ -441,15 +444,22 @@ void grouped_case(const std::string& name, const std::vector<int>& sizes, int K,
   float* dA = up(A); float* dW = up(W); int* dOff = up(off);
   char dims[96];
   std::snprintf(dims, sizeof(dims), " [E=%d Tk=%d K=%d N=%d]", E, Tk, K, N);
-  // Tiled only (V1-tiled), then the hybrid at the default threshold (V1), 8 and 32.
-  struct Kind { const char* tag; int small_m_max; };  // 0 = tiled only
-  const Kind kinds[] = {{"V1-tiled ", 0}, {"V1 hybrid ", gm::kSmallMDefault},
-                        {"V1-sm8 hybrid ", 8}, {"V1-sm32 hybrid ", 32}};
+  // Tiled only (V1-tiled), V1, then the hybrid with the streaming kernel's block width forced:
+  // 64 columns, and 128 at thresholds 16 (V1-wide), 8 (V1-sm8) and 32 (V1-sm32).
+  struct Kind { const char* tag; int small_m_max, small_cols; };  // small_m_max 0 = tiled only
+  const Kind kinds[] = {{"V1-tiled ", 0, 0},
+                        {"V1 hybrid ", gm::kSmallMDefault, gm::kSmallColsAuto},
+                        {"V1 64-column ", gm::kSmallMDefault, 64},
+                        {"V1-wide hybrid ", gm::kSmallMDefault, 128},
+                        {"V1-sm8 hybrid ", 8, 128},
+                        {"V1-sm32 hybrid ", 32, 128}};
+  std::vector<float> out_auto, out_64, out_128;
   for (const Kind& kind : kinds) {
     const std::string tag = kind.tag;
     auto run = [&](float* dC) {
       if (kind.small_m_max > 0)
-        gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s, kind.small_m_max);
+        gm::grouped_gemm_hybrid(dA, dW, dC, dOff, Tk, E, K, N, s, kind.small_m_max,
+                                kind.small_cols);
       else
         gm::grouped_gemm(dA, dW, dC, dOff, Tk, E, K, N, s);
       CK(cudaStreamSynchronize(s));
@@ -463,7 +473,17 @@ void grouped_case(const std::string& name, const std::vector<int>& sizes, int K,
     run(dC);
     report(tag + name + " bitwise repeatable", down(dC, (size_t)Tk * N) == got);
     CK(cudaFree(dC));
+    if (kind.small_m_max == gm::kSmallMDefault)
+      (kind.small_cols == 64 ? out_64 : kind.small_cols == 128 ? out_128 : out_auto) = got;
   }
+  // V1 picks the width from Tk (D-MoE-32). The widths add in different orders, so at the real K
+  // the output also tells which one ran, if any expert is small enough for the streaming kernel.
+  const bool narrow = Tk <= 16;
+  const bool streams = std::any_of(sizes.begin(), sizes.end(),
+                                   [](int m) { return m > 0 && m <= gm::kSmallMDefault; });
+  report(name + (narrow ? " V1 took 64 columns" : " V1 took 128 columns"),
+         out_auto == (narrow ? out_64 : out_128) &&
+             (K < 1024 || !streams || out_auto != (narrow ? out_128 : out_64)));
   CK(cudaFree(dA)); CK(cudaFree(dW)); CK(cudaFree(dOff));
 }
 
@@ -501,6 +521,20 @@ void grouped_vs_reference(cudaStream_t s) {
   grouped_case("GPT-OSS 16 and 17 rows gemm2", {16, 0, 17}, 2880, 2880, rng, s);
   // GPT-OSS dims at the V1-sm8 threshold: 8 rows (small-M, one pass) next to 9 (tiled).
   grouped_case("GPT-OSS 8 and 9 rows gemm2", {8, 0, 9}, 2880, 2880, rng, s);
+  // The width switch (D-MoE-32): 16 rows in all is the last 64-column size; the case above has 17.
+  grouped_case("GPT-OSS 8 and 8 rows gemm2", {8, 0, 8}, 2880, 2880, rng, s);
+  // Fewer rows than experts, so the streaming launch has fewer slots than experts and each slot
+  // must find its own. The used experts sit at the edges of the 32-wide search steps.
+  std::vector<int> sparse(128, 0);
+  sparse[0] = 1; sparse[31] = 2; sparse[32] = 3;
+  sparse[63] = 1; sparse[95] = 1; sparse[127] = 4;
+  grouped_case("E = 128, 6 used, 12 rows", sparse, 516, 196, rng, s);
+  // The same, with large experts between the small ones: those must not take a slot.
+  std::vector<int> mixed(128, 0);
+  mixed[3] = 40; mixed[33] = 2; mixed[64] = 17; mixed[96] = 16; mixed[126] = 1;
+  grouped_case("E = 128, small and large, 76 rows", mixed, 516, 196, rng, s);
+  // 64-column blocks: a K tail inside their 512-wide K tile, and a partial column slab.
+  grouped_case("64-column K tail", {3, 0, 9}, 772, 100, rng, s);
 }
 
 }  // namespace

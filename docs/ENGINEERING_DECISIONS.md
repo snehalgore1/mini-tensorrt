@@ -528,3 +528,43 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   win by much more than 1.14× on these GEMMs. Memory bandwidth caps V0 and V1 alike there.
 - **Open question from D-MoE-30, answered.** Colab does allow the hardware counters: Nsight Compute ran
   in both runs.
+
+### D-MoE-32 · 64-column blocks for the streaming kernel at T ≤ 4, to balance the SMs (approved 2026-12-22)
+- **Why.** With 4 experts in use, V1's 128-column blocks do not divide evenly over 40 SMs: gemm2 has
+  92 working blocks, so in the last round 28 SMs have nothing to do (D-MoE-31).
+- **What changes, in the streaming kernel only.**
+  - **Block width.** 64 columns when the layer has at most 16 routed rows (T ≤ 4), 128 otherwise. The
+    host knows the row count, so choosing needs no sync.
+  - **Fewer launches for unused experts at T ≤ 4.** The kernel used to launch blocks for all 32
+    experts, and the unused ones exited at once. Now there are min(E, rows) slots, and each block
+    finds its expert on the device. At T = 1 the streaming launches drop from 2176 blocks to 540, all
+    of them working. At T = 4 there are 16 slots, so some stay empty when experts share rows.
+- **Why the second part is needed.** An empty block is not free. H2e's data puts one at 1.0–1.4 µs of
+  SM time for the tiled kernel (B − B-copy). For this kernel there is only a weak hint, 0.5–1.2 µs,
+  mostly within the noise of the H2b attribution run. Assuming 0.5–1.5 µs, the scheduling model
+  (HYPOTHESES.md, H2f) saves 95–168 µs at T = 1 with this part and 17–137 µs without it.
+- **Why only T ≤ 4.** From T = 16 on, enough experts are in use to keep the SMs busy. The model puts
+  64 columns between +190 and −350 µs there, depending on the unmeasured fixed cost per block.
+- **Why not another width.** 32 columns adds at most about 40 µs and loses it if a block has a few µs
+  of fixed cost. 96 divides evenly here only because this GPU has 40 SMs.
+- **Inside the 64-column block.** Each warp is split into two halves that take the even and the odd k,
+  so it still reads 512 bytes per step, and their A values never sit in the same shared-memory bank.
+  The K tile doubles to 512 so barriers stay as rare per byte. That takes 48 KB of shared memory, the
+  most the T4 allows per block.
+- **Numerics.** The two widths add in different orders, so V1's output at T ≤ 4 changes in the last
+  bits. It is still bitwise repeatable and within the same tolerance.
+- **New names.** `V1-wide` is V1 with 128 columns at every T. `V1-sm8` and `V1-sm32` keep 128 columns,
+  as when they were measured. `bench_weight_read` gains kernel N (64 columns), and B stays at 128, so
+  H2e can still be reproduced.
+- **Tests.** Every grouped case now also runs with each width forced and checks which width V1 chose.
+  New cases: 16 rows in all (the last 64-column size), 128 experts with only 6 or 5 in use, and a K
+  tail for the 64-column block. Expected on the T4: 375 checks in `moe_cuda_test`, 32 in
+  `bench_weight_read --check`.
+- **Local checks (no GPU).** The clang CUDA type-check is clean. On a host emulator that runs the real
+  sources, with the GPT-OSS-size GEMM cases shrunk and the untouched dispatch and top-k sweeps left
+  out, `moe_cuda_test` passes 373 / 373. The 128-column path is bitwise equal to the previous commit's
+  in 59 / 59 cases. Twelve seeded bugs are all caught, one of them (extra work on large experts) only
+  by a separate check, because the tiled kernel overwrites the result. **Not run on a GPU yet.**
+- **Left out.** At T ≤ 4 V1 still launches the tiled kernel with nothing to do, about 13–15 µs at
+  T = 1. That is a separate change.
+- **Hypothesis.** H2f in `docs/moe/HYPOTHESES.md`, pre-registered before any data.

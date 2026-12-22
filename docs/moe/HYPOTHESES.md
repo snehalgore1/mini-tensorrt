@@ -474,6 +474,68 @@ benchmark has run on a GPU. It asks why V1 loses to V0 at small T. It changes no
   - **What follows.** D2 and D4 also help with 32 experts, so the pre-registered next step is to
     balance the work over the SMs (D-MoE-31).
 
+## H2f: narrower blocks speed up V1 at T = 1 by keeping the SMs busy
+
+Pre-registered 2026-12-22, at the balancing checkpoint (D-MoE-32), before the change has run on a
+GPU. It compares V1 with its own earlier version, not with V0.
+
+- **Claim.** Cutting the streaming kernel's work into 64-column blocks instead of 128 at T ≤ 4 makes
+  V1's two expert GEMMs at least 1.05× faster at T = 1, and makes the layer slower nowhere at T ≤ 4.
+- **Why it could hold.**
+  - From the code: with 4 experts, gemm2 has 92 working blocks for 40 SMs, one block per SM. That is
+    two full rounds and a third in which only 12 SMs have work.
+  - From the H2e session: on gemm2 the average SM is busy 81% as long as the busiest one.
+  - A small scheduling model explains the timings. It has two numbers, both fitted on gemm1: what all
+    SMs can read together, and what one SM can read alone. It then predicts gemm2's times within
+    about 2% (4 and 32 experts, both runs).
+- **Experiment.** Two measurements, 200 iterations each, CUDA-event p50 / p95, L2 scrubbed. Run only
+  after `moe_cuda_test` and `bench_weight_read --check` pass on the T4.
+  - `bench_weight_read`: B (128 columns) against the new kernel N (64 columns), shuffled order.
+  - `bench_moe_cuda --variants V1-wide,V1 --T 1,4,16 --stages`: the whole layer, old width against
+    new.
+- **Decision rule (approved 2026-12-22).** H2f is **supported** if both hold, and **refuted**
+  otherwise:
+  1. `bench_weight_read`, 4 experts: p50(B) / p50(N) ≥ 1.05× on the sum of gemm1 and gemm2, and the
+     difference is larger than the two rows' spreads added together (spread = the larger p95 − p50 of
+     B and N).
+  2. `bench_moe_cuda`, T = 1 and 4, all three routings: V1 is slower than V1-wide by more than that
+     row's spread in none of the six rows.
+- **Why the layer does not decide the gain.** At T = 1 the layer's spread was 0.09–1.0 ms in the last
+  sessions, larger than the gain expected here. So rule 2 would also miss a slowdown smaller than
+  that at T = 1; rule 1 covers that case.
+- **Details fixed after approval, before any data.**
+  - The run is **inconclusive**, not a verdict, if B and B-copy differ by more than 5% on gemm1 with
+    4 experts.
+  - If a measurement is run more than once, the first complete run decides.
+  - B and V1-wide also have the other half of the change, fewer launches for unused experts
+    (D-MoE-32). So the ratio measures the narrower blocks alone. B-copy is the old kernel unchanged,
+    and the write-up will compare with it too.
+- **Reported, not deciding.** V0 against V1; T = 16, where V1 and V1-wide run identical code, so any
+  difference is noise; N with 32 experts, where V1 would not use it; and the profiler's SM balance.
+- **My prediction (estimate, made before any data): supported, with moderate confidence.** The ranges
+  assume each block has a fixed cost of 0–5 µs, which has not been measured.
+
+  | Quantity | Predicted |
+  |---|---|
+  | B / N, 4 experts, gemm1 + gemm2 (decides) | 1.06–1.10× |
+  | B / N, 4 experts, gemm1 | 1.03–1.07× |
+  | B / N, 4 experts, gemm2 | 1.12–1.17× |
+  | B / N, 32 experts | 0.97–1.02× |
+  | N against cuBLAS (E / N), 4 experts, sum | 0.96–1.01× |
+  | V1-wide / V1, T = 1 | 1.05–1.09× |
+  | V1-wide / V1, T = 4: uniform / zipf / same4 | 0.99–1.03× / 1.00–1.04× / 1.03–1.08× |
+  | V0 / V1, T = 1 (0.90× in the H2c session) | 0.94–0.98× |
+  | SM balance on gemm2, average / busiest | about 90% (was 81%) |
+
+  - **Not predicted:** V1 beating V0 at T = 1.
+  - **Main risk, rule 1:** a fixed cost per block above about 5 µs.
+  - **Main risk, rule 2:** uniform T = 4. With 14 experts in use the SMs are already busy, and the
+    model's range includes a small slowdown.
+- **What each result leads to** (each would be its own plan and commit).
+  - Supported: V1 keeps 64 columns at T ≤ 4.
+  - Refuted by rule 2 only: limit 64 columns to T = 1.
+  - Refuted by rule 1: go back to 128 columns.
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.

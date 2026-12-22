@@ -66,6 +66,7 @@ template <class T> cudaError_t cudaMallocHost(T** p, size_t n) { return cudaMall
 __device__ void __syncthreads();
 __device__ unsigned __ballot_sync(unsigned, int);
 __device__ int __popc(unsigned);
+__device__ int __ffs(int);
 __device__ float __shfl_xor_sync(unsigned, float, int, int = 32);
 __device__ int __shfl_xor_sync(unsigned, int, int, int = 32);
 __device__ unsigned __shfl_xor_sync(unsigned, unsigned, int, int = 32);

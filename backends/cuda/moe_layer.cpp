@@ -40,6 +40,7 @@ const char* variant_name(MoEVariant v) {
     case MoEVariant::kV0Oracle: return "V0-oracle";
     case MoEVariant::kV1: return "V1";
     case MoEVariant::kV1Tiled: return "V1-tiled";
+    case MoEVariant::kV1Wide: return "V1-wide";
     case MoEVariant::kV1Sm8: return "V1-sm8";
     case MoEVariant::kV1Sm32: return "V1-sm32";
   }
@@ -224,10 +225,15 @@ void MoELayerCuda::enqueue(MoEVariant v, cudaEvent_t* ev) {
       moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s);
     else if (v == MoEVariant::kV1Tiled)
       moe::grouped_gemm(A, W, C, b_.offsets, Tk, E, K, N, s);
+    else if (v == MoEVariant::kV1Wide)
+      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s, moe::kSmallMDefault,
+                               /*small_cols=*/128);
     else if (v == MoEVariant::kV1Sm8)
-      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s, /*small_m_max=*/8);
+      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s, /*small_m_max=*/8,
+                               /*small_cols=*/128);
     else if (v == MoEVariant::kV1Sm32)
-      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s, /*small_m_max=*/32);
+      moe::grouped_gemm_hybrid(A, W, C, b_.offsets, Tk, E, K, N, s, /*small_m_max=*/32,
+                               /*small_cols=*/128);
     else
       expert_gemms(off, A, W, C, K, N);
   };

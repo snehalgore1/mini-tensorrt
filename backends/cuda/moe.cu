@@ -340,30 +340,55 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
 }
 
 // ---- V1 small-M path (D-MoE-24) -------------------------------------------------------------
-// One block per (128-column slab, expert); only experts with 1..max_m rows do work (max_m is
-// the hybrid's threshold, kSmallMDefault = 16 since D-MoE-28; at most kSmallMMax = 32). The
-// expert's rows are processed kSR at a time. Per pass, K is walked in tiles of kSKT: the block
-// stages the kSR A rows of the tile in shared memory, then warp w handles tile rows
-// [w*32, w*32+32): each lane reads 4 columns of W as one float4 per k and updates kSR x 4
-// accumulators, so every weight is read once per pass. The 8 warps' partial sums are then
-// added in a fixed order through shared memory (bitwise repeatable).
-constexpr int kSR = 8;        // rows per pass
-constexpr int kSCols = 128;   // columns per block (32 lanes x float4)
-constexpr int kSWarps = 8;
-constexpr int kSThreads = kSWarps * 32;
-constexpr int kSKT = kSWarps * 32;  // K tile: 32 k per warp
+// One block per (kCols-column slab, SLOT); slot s is the s-th expert with 1..max_m rows (max_m
+// is the hybrid's threshold, kSmallMDefault = 16 since D-MoE-28; at most kSmallMMax = 32). The
+// expert's rows are processed kSR at a time. The threads form kGroups groups of kCols / 4 lanes.
+// Per pass, K is walked in tiles of kKT: the block stages the kSR A rows of the tile in shared
+// memory, then each group handles 32 of the tile's k: each lane reads 4 columns of W as one
+// float4 per k and updates kSR x 4 accumulators, so every weight is read once per pass. The
+// groups' partial sums are then added in a fixed order through shared memory (bitwise
+// repeatable; the two widths add in different orders, so they are not bitwise equal).
+//
+// kCols = 128: a group is a warp; 40 KB of shared memory. kCols = 64 (D-MoE-32): half the work
+// per block, so fewer SMs run dry at the end of a launch. A warp is two groups and still reads
+// 512 bytes per step, and the K tile doubles so that barriers stay as rare per byte read; 48 KB,
+// the most the T4 allows. The two groups take the even and the odd k of the warp's 64: their A
+// values are then neighbours in shared memory, not 32 floats apart, which would be the same bank
+// and a second pass on every read. Both widths fit one block per SM.
+constexpr int kSR = 8;  // rows per pass
+constexpr int kSThreads = 256;
 
+template <int kCols>
 __global__ void __launch_bounds__(kSThreads)
 small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* __restrict__ C,
-               const int* __restrict__ offsets, int K, int N, int max_m) {
-  const int e = blockIdx.y;
-  const int lo = offsets[e], m = offsets[e + 1] - lo;
-  if (m == 0 || m > max_m) return;  // uniform across the block
+               const int* __restrict__ offsets, int E, int K, int N, int max_m) {
+  static_assert(kCols == 64 || kCols == 128, "a warp must hold a whole number of groups");
+  constexpr int kLanes = kCols / 4, kGroups = kSThreads / kLanes, kKT = kGroups * 32;
+  constexpr int kPerWarp = 32 / kLanes;  // groups in a warp
+  const int tid = threadIdx.x;
 
-  __shared__ __align__(16) float As[kSR][kSKT];
-  __shared__ __align__(16) float red[kSWarps][kSR][kSCols];
-  const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-  const int n0 = blockIdx.x * kSCols;
+  // slot -> expert, 32 experts per step: each warp finds it for itself, no shared memory needed.
+  int e = -1, slot = blockIdx.y;
+  for (int base = 0; base < E && e < 0; base += 32) {
+    const int i = base + (tid & 31);
+    const int mi = i < E ? offsets[i + 1] - offsets[i] : 0;
+    unsigned mask = __ballot_sync(0xffffffffu, mi > 0 && mi <= max_m);
+    const int n = __popc(mask);
+    if (slot < n) {
+      for (; slot > 0; --slot) mask &= mask - 1;  // drop the slots before this one
+      e = base + __ffs(mask) - 1;
+    } else {
+      slot -= n;
+    }
+  }
+  if (e < 0) return;  // slot past the last small expert (uniform across the block)
+  const int lo = offsets[e], m = offsets[e + 1] - lo;
+
+  __shared__ __align__(16) float As[kSR][kKT];
+  __shared__ __align__(16) float red[kGroups][kSR][kCols];
+  static_assert(sizeof(As) + sizeof(red) <= 48 * 1024, "over the T4's shared memory per block");
+  const int lane = tid % kLanes, group = tid / kLanes;
+  const int n0 = blockIdx.x * kCols;
   const int col = n0 + lane * 4;
   const bool col_ok = col < N;  // N % 4 == 0: a float4 is all in or all out
   const float* We = W + static_cast<size_t>(e) * K * N;
@@ -378,12 +403,12 @@ small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
 #pragma unroll
       for (int j = 0; j < 4; ++j) acc[i][j] = 0.f;
 
-    for (int k0 = 0; k0 < K; k0 += kSKT) {
-      // Stage A[rows, k0 .. k0+kSKT) (zero past the rows and past K): kSR*kSKT/4 float4s.
+    for (int k0 = 0; k0 < K; k0 += kKT) {
+      // Stage A[rows, k0 .. k0+kKT) (zero past the rows and past K): kSR*kKT/4 float4s.
 #pragma unroll
-      for (int p = 0; p < (kSR * kSKT / 4) / kSThreads; ++p) {
+      for (int p = 0; p < (kSR * kKT / 4) / kSThreads; ++p) {
         const int q = tid + p * kSThreads;
-        const int i = q / (kSKT / 4), kk = (q % (kSKT / 4)) * 4;
+        const int i = q / (kKT / 4), kk = (q % (kKT / 4)) * 4;
         const int k = k0 + kk;
         const float4 v =
             (i < rows && k < K)
@@ -392,17 +417,17 @@ small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
         *reinterpret_cast<float4*>(&As[i][kk]) = v;
       }
       __syncthreads();
-      const int kw = warp * 32;
+      const int kg = (tid >> 5) * 32 * kPerWarp + group % kPerWarp;
 #pragma unroll 4
       for (int t = 0; t < 32; ++t) {
-        const int k = k0 + kw + t;
-        if (k >= K) break;  // warp-uniform
+        const int kk = kg + t * kPerWarp, k = k0 + kk;
+        if (k >= K) break;  // warp-uniform: K % 4 == 0
         const float4 w = col_ok
             ? *reinterpret_cast<const float4*>(We + static_cast<size_t>(k) * N + col)
             : z;
 #pragma unroll
         for (int i = 0; i < kSR; ++i) {
-          const float a = As[i][kw + t];  // same address across the warp: broadcast
+          const float a = As[i][kk];  // same address across the group: broadcast
           acc[i][0] = fmaf(a, w.x, acc[i][0]);
           acc[i][1] = fmaf(a, w.y, acc[i][1]);
           acc[i][2] = fmaf(a, w.z, acc[i][2]);
@@ -412,23 +437,23 @@ small_m_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
       __syncthreads();  // As is overwritten by the next tile
     }
 
-    // Cross-warp reduction in a fixed order: thread -> (row tid/32, columns (tid%32)*4 .. +3).
+    // Cross-group reduction in a fixed order: the first kSR groups each sum one row, thread ->
+    // (row `group`, columns lane*4 .. +3).
 #pragma unroll
     for (int i = 0; i < kSR; ++i)
-      *reinterpret_cast<float4*>(&red[warp][i][lane * 4]) =
+      *reinterpret_cast<float4*>(&red[group][i][lane * 4]) =
           make_float4(acc[i][0], acc[i][1], acc[i][2], acc[i][3]);
     __syncthreads();
-    {
-      const int i = tid >> 5, c4 = (tid & 31) * 4;
+    if (group < kSR) {
+      const int i = group, c4 = lane * 4;
       float4 sum = *reinterpret_cast<const float4*>(&red[0][i][c4]);
 #pragma unroll
-      for (int w = 1; w < kSWarps; ++w) {
-        const float4 v = *reinterpret_cast<const float4*>(&red[w][i][c4]);
+      for (int g = 1; g < kGroups; ++g) {
+        const float4 v = *reinterpret_cast<const float4*>(&red[g][i][c4]);
         sum.x += v.x; sum.y += v.y; sum.z += v.z; sum.w += v.w;
       }
-      const int c = n0 + c4;
-      if (i < rows && c < N)
-        *reinterpret_cast<float4*>(C + static_cast<size_t>(row_base + i) * N + c) = sum;
+      if (i < rows && col_ok)
+        *reinterpret_cast<float4*>(C + static_cast<size_t>(row_base + i) * N + col) = sum;
     }
     __syncthreads();  // red is reused by the next pass
   }
@@ -535,7 +560,7 @@ void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, 
 }
 
 void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
-                         int E, int K, int N, cudaStream_t s, int small_m_max) {
+                         int E, int K, int N, cudaStream_t s, int small_m_max, int small_cols) {
   if (Tk == 0) return;
   check_grouped_args(K, N, E, "moe::grouped_gemm_hybrid");
   if (small_m_max < 1 || small_m_max > kSmallMMax) {
@@ -543,9 +568,19 @@ void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* of
                  small_m_max, kSmallMMax);
     std::abort();
   }
+  if (small_cols == kSmallColsAuto) small_cols = Tk <= kSmallNarrowMaxTk ? 64 : 128;
+  if (small_cols != 64 && small_cols != 128) {
+    std::fprintf(stderr, "moe::grouped_gemm_hybrid: small_cols=%d not in {0, 64, 128}\n",
+                 small_cols);
+    std::abort();
+  }
   // Small experts first, then the tiled kernel for the rest; both read offsets on the device.
-  const dim3 grid((N + kSCols - 1) / kSCols, static_cast<unsigned>(E));
-  small_m_gemm_k<<<grid, kSThreads, 0, s>>>(A, W, C, offsets, K, N, small_m_max);
+  // At most min(E, Tk) experts have a row, so no more slots than that are launched.
+  const dim3 grid((N + small_cols - 1) / small_cols, static_cast<unsigned>(std::min(E, Tk)));
+  if (small_cols == 64)
+    small_m_gemm_k<64><<<grid, kSThreads, 0, s>>>(A, W, C, offsets, E, K, N, small_m_max);
+  else
+    small_m_gemm_k<128><<<grid, kSThreads, 0, s>>>(A, W, C, offsets, E, K, N, small_m_max);
   MOE_CK(cudaGetLastError());
   launch_tiled(A, W, C, offsets, Tk, E, K, N, /*skip_m=*/small_m_max, s);
 }

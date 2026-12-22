@@ -1,5 +1,6 @@
 // H2e diagnosis (docs/moe/HYPOTHESES.md, D-MoE-30): why does V1's small-M kernel read the expert
-// weights slower than cuBLAS when every expert has one row? Measurement only: V1 is not changed.
+// weights slower than cuBLAS when every expert has one row? Since D-MoE-32 it also times the
+// 64-column version of that kernel (N), which H2f compares with the 128-column one (B).
 //
 //   ./build/backends/cuda/bench_weight_read [--shape gemm1,gemm2] [--U 4,32] [--iters 200]
 //       [--warmup 20] [--b2b 50] [--no-scrub] [--sha <git sha>] [--csv path]
@@ -7,19 +8,21 @@
 //
 // Every kernel reads the same weights: U experts of W[32,K,N], one row per expert.
 //   A       read only, 4 blocks per SM, no shared memory: the read ceiling we can reach
-//   B       V1's path, moe::grouped_gemm_hybrid, unchanged: the baseline
+//   B       moe::grouped_gemm_hybrid with 128-column blocks: V1's path when H2e ran, except that
+//           it no longer launches blocks for untouched experts (B-copy still does)
 //   B-copy  a copy of B's streaming kernel in this file. Control: it must match B bitwise and in
 //           time, otherwise C and D say nothing about B
 //   C       B-copy without the math: the same weight loads, A staging and barriers, but one integer
 //           add per weight in place of 8 shared-memory reads and 32 FMAs per load
 //   D2, D4  C with less shared memory per block, so 2 / 4 blocks fit on an SM instead of 1
 //   E       one cuBLAS SGEMM per expert, as in V0
+//   N       B with 64-column blocks: V1's path for T <= 4 since D-MoE-32
 // So C vs B isolates the math, D vs C the number of reads in flight, and U = 32 vs U = 4 the idle
 // SMs at the end of a launch (gemm1 has 45 working blocks per expert, gemm2 23, on 40 SMs).
 //
 // Correctness (before timing; a failure stops the run): A, C and D return wrapping integer sums of
 // the weight bits, compared exactly with the host. A weight skipped or read twice changes them.
-// B-copy == B bitwise, and B vs E within 1e-5 normwise.
+// B-copy == B bitwise, N repeats bitwise, and B and N vs E within 1e-5 normwise.
 //
 // Timing: CUDA events around one launch, 64 MB L2 scrub before each (outside the interval). Each
 // iteration runs all kernels once in a freshly shuffled order, so no kernel always follows the
@@ -66,6 +69,7 @@ constexpr size_t kRedReadBytes = sizeof(unsigned) * kSWarps * kSCols;     // 4 K
 constexpr size_t kSmem1 = kAsBytes + kRedMathBytes;  // 40 KB, what B uses: 1 block per SM
 constexpr size_t kSmem2 = 28 * 1024;                 // 2 blocks per SM (64 KB of shared memory)
 constexpr size_t kSmem4 = 14 * 1024;                 // 4 blocks per SM
+constexpr size_t kSmemN = 48 * 1024;                 // N, declared in moe.cu: 1 block per SM
 static_assert(kSmem4 >= kAsBytes + kRedReadBytes, "D4 needs As and red to fit");
 
 // ---- B-copy: small_m_gemm_k (moe.cu), statement for statement; only the shared arrays are
@@ -245,22 +249,24 @@ __global__ void wr_ceiling_k(const float* __restrict__ W, unsigned* __restrict__
 // ---- host side -----------------------------------------------------------------------------
 
 constexpr int kE = 32;
-enum Kernel { kA, kB, kBCopy, kC, kD2, kD4, kEBlas, kNumKernels };
+enum Kernel { kA, kB, kBCopy, kC, kD2, kD4, kEBlas, kN, kNumKernels };
 const char* kernel_name(int k) {
-  static const char* n[kNumKernels] = {"A", "B", "B-copy", "C", "D2", "D4", "E"};
+  static const char* n[kNumKernels] = {"A", "B", "B-copy", "C", "D2", "D4", "E", "N"};
   return n[k];
 }
 size_t smem_bytes(int k) {
-  return k == kC || k == kBCopy || k == kB ? kSmem1 : k == kD2 ? kSmem2 : k == kD4 ? kSmem4 : 0;
+  return k == kC || k == kBCopy || k == kB ? kSmem1
+         : k == kD2 ? kSmem2 : k == kD4 ? kSmem4 : k == kN ? kSmemN : 0;
 }
 
 // What the CUDA runtime says fits: blocks per SM and registers per thread. B is not visible from
-// here (its kernel is private to moe.cu), so it is reported through its copy. E is unknown.
+// here (its kernel is private to moe.cu), so it is reported through its copy. N has no copy: only
+// its shared memory is known, which allows 1 block. E is unknown.
 struct Occupancy { int blocks = -1, regs = -1; };
 Occupancy occupancy(int k) {
   Occupancy o;
   cudaFuncAttributes at{};
-  if (k == kEBlas) return o;
+  if (k == kEBlas || k == kN) return o;
   if (k == kA) {
     WR_CK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&o.blocks, wr_ceiling_k, kSThreads, 0));
     WR_CK(cudaFuncGetAttributes(&at, wr_ceiling_k));
@@ -334,7 +340,7 @@ struct Case {
 };
 
 void launch(const Case& c, int k) {
-  const dim3 grid((c.N + kSCols - 1) / kSCols, kE);  // B's grid: untouched experts exit at once
+  const dim3 grid((c.N + kSCols - 1) / kSCols, kE);  // untouched experts exit at once
   const int max_m = mtrt::cuda::moe::kSmallMDefault;
   switch (k) {
     case kA: {
@@ -344,7 +350,9 @@ void launch(const Case& c, int k) {
       break;
     }
     case kB:
-      mtrt::cuda::moe::grouped_gemm_hybrid(c.dA, c.dW, c.dC, c.doffsets, c.U, kE, c.K, c.N, c.s);
+    case kN:
+      mtrt::cuda::moe::grouped_gemm_hybrid(c.dA, c.dW, c.dC, c.doffsets, c.U, kE, c.K, c.N, c.s,
+                                           max_m, /*small_cols=*/k == kB ? 128 : 64);
       break;
     case kBCopy:
       wr_stream_math_k<<<grid, kSThreads, kSmem1, c.s>>>(c.dA, c.dW, c.dC, c.doffsets, c.K, c.N,
@@ -398,7 +406,7 @@ void check_case(const Case& c, const std::string& name, const std::vector<float>
   }
 
   std::vector<std::vector<float>> out;
-  for (int k : {int(kB), int(kBCopy), int(kEBlas)}) {
+  for (int k : {int(kB), int(kBCopy), int(kEBlas), int(kN), int(kN)}) {
     WR_CK(cudaMemset(c.dC, 0xCD, c.U * N * sizeof(float)));
     launch(c, k);
     WR_CK(cudaStreamSynchronize(c.s));
@@ -407,12 +415,16 @@ void check_case(const Case& c, const std::string& name, const std::vector<float>
   }
   report(name + " B-copy == B (bitwise)",
          std::memcmp(out[0].data(), out[1].data(), out[0].size() * sizeof(float)) == 0);
-  double d = 0, r = 0;
-  for (size_t i = 0; i < out[0].size(); ++i) {
-    d = std::max(d, std::fabs(static_cast<double>(out[0][i]) - out[2][i]));
-    r = std::max(r, std::fabs(static_cast<double>(out[2][i])));
+  report(name + " N repeats bitwise",
+         std::memcmp(out[3].data(), out[4].data(), out[3].size() * sizeof(float)) == 0);
+  for (int v : {0, 3}) {
+    double d = 0, r = 0;
+    for (size_t i = 0; i < out[v].size(); ++i) {
+      d = std::max(d, std::fabs(static_cast<double>(out[v][i]) - out[2][i]));
+      r = std::max(r, std::fabs(static_cast<double>(out[2][i])));
+    }
+    report(name + (v == 0 ? " B" : " N") + " vs E normwise <= 1e-5", d <= 1e-5 * r);
   }
-  report(name + " B vs E normwise <= 1e-5", d <= 1e-5 * r);
 }
 
 }  // namespace
@@ -478,7 +490,7 @@ int main(int argc, char** argv) {
   std::printf("# per block:");
   for (int k = 0; k < kNumKernels; ++k) {
     occ[k] = occupancy(k);
-    if (k != kEBlas)
+    if (k != kEBlas && k != kN)
       std::printf(" %s: %d block(s)/SM, %zu B shared, %d regs;", kernel_name(k), occ[k].blocks,
                   smem_bytes(k), occ[k].regs);
   }
@@ -507,6 +519,8 @@ int main(int argc, char** argv) {
   WR_CK(cudaEventCreate(&ev0));
   WR_CK(cudaEventCreate(&ev1));
 
+  double h2f_b = 0, h2f_n = 0, h2f_spread = 0;  // H2f rule 1: gemm1 + gemm2 with 4 experts
+  int h2f_rows = 0;
   for (const std::string& shape : shapes) {
     int K = 2880, N = 0;  // gpt-oss-20b: H = I = 2880
     if (shape == "gemm1") N = 5760;
@@ -598,6 +612,14 @@ int main(int argc, char** argv) {
       ratio("reads in flight (rule 2, >= 1.10):", kC, best_d);
       ratio("math cost (rule 3, < 1.10):", kB, kC);
       ratio("gap to cuBLAS:", kB, kEBlas);
+      ratio("64-column blocks (H2f):", kB, kN);
+      ratio("64-column gap to cuBLAS:", kN, kEBlas);
+      if (U == 4 && (shape == "gemm1" || shape == "gemm2")) {
+        h2f_b += p50[kB];
+        h2f_n += p50[kN];
+        h2f_spread += std::max(spread[kB], spread[kN]);
+        ++h2f_rows;
+      }
     }
     WR_CK(cudaFree(dW));
     WR_CK(cudaFree(dA));
@@ -607,6 +629,10 @@ int main(int argc, char** argv) {
     WR_CK(cudaFree(doffsets));
   }
   std::printf("H2e is decided by the gemm1 U= 4 rows only.\n");
+  if (h2f_rows == 2)
+    std::printf("H2f rule 1, gemm1 + gemm2, U= 4: B %.4f ms / N %.4f ms = %.3fx (needs >= 1.05), "
+                "diff %+.4f ms (needs > both spreads added, %.4f ms)\n",
+                h2f_b, h2f_n, h2f_b / h2f_n, h2f_b - h2f_n, h2f_spread);
   std::printf("[WEIGHT-READ] %d passed, %d failed -> %s\n", g_pass, g_fail,
               g_fail ? "FAILED" : "all passed");
 
