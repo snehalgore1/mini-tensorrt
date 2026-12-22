@@ -1007,3 +1007,106 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
   slower in all 21 rows.
 - **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 4.9e-6, normwise rel ≤ 1.4e-6. V1 vs
   V1-sm8 and V1-sm32: normwise rel ≤ 1.5e-6 at every T.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): weight-read diagnosis, H2e
+
+- **What was run.** `bench_weight_read` at sha `af07fe7`: seven kernels that read the same expert
+  weights, with one row per expert (the T = 1 case). It explains V1's small-M kernel and changes
+  nothing in it. gemm1 weights are 66.4 MB per expert, gemm2 33.2 MB.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), CUDA 13.0. Clocks not lockable.
+- **Commands** (`colab/README.md`, "MoE study, weight-read diagnosis (H2e)"). 200 iterations after 20
+  warm-up, kernel order shuffled every iteration, L2 scrubbed. Then Nsight Compute 2025.3.1 with
+  `--clock-control none`.
+- **Correctness gate.** The benchmark times a shape only after its own checks on that shape pass, and
+  all four cases were timed in both runs. **Not received yet:** the printed `--check` count,
+  memcheck and racecheck results, the clocks before and after, and the ECC mode.
+- **Repeats.** Two runs of the same commands. Run 1 decides; run 2 agrees on every rule.
+- **Raw data.** `docs/moe/data/`: `bench_weight_read_s1_run1.csv`, `ncu_v0_s1_run1.txt`,
+  `ncu_v1_s1_run1.txt`, `ncu_wr_s1_run1.txt`, and the same four for `run2`.
+
+**All timings, run 1**, with run 2's p50 in the last column.
+
+| Shape | Experts | Kernel | Blocks per SM | Shared memory (KB) | p50 (ms) | Spread (ms) | Weights read (GB/s) | Back-to-back p50 (ms) | Run 2 p50 (ms) |
+|---|---|---|---|---|---|---|---|---|---|
+| gemm1 | 4 | A, read only | 4 | 0 | 0.991 | 0.002 | 268 | 0.992 | 0.992 |
+| gemm1 | 4 | B, V1 | 1 | 40 | 1.171 | 0.027 | 227 | 1.180 | 1.187 |
+| gemm1 | 4 | B-copy | 1 | 40 | 1.163 | 0.025 | 228 | 1.169 | 1.178 |
+| gemm1 | 4 | C, no math | 1 | 40 | 1.104 | 0.012 | 240 | 1.102 | 1.112 |
+| gemm1 | 4 | D2 | 2 | 28 | 1.061 | 0.008 | 250 | 1.060 | 1.067 |
+| gemm1 | 4 | D4 | 4 | 14 | 1.069 | 0.008 | 248 | 1.067 | 1.077 |
+| gemm1 | 4 | E, cuBLAS | – | – | 1.044 | 0.004 | 254 | 1.045 | 1.049 |
+| gemm1 | 32 | A, read only | 4 | 0 | 7.824 | 0.005 | 271 | 7.823 | 7.820 |
+| gemm1 | 32 | B, V1 | 1 | 40 | 8.760 | 0.041 | 242 | 8.831 | 8.882 |
+| gemm1 | 32 | B-copy | 1 | 40 | 8.720 | 0.033 | 244 | 8.796 | 8.837 |
+| gemm1 | 32 | C, no math | 1 | 40 | 8.384 | 0.026 | 253 | 8.375 | 8.433 |
+| gemm1 | 32 | D2 | 2 | 28 | 7.968 | 0.019 | 266 | 7.967 | 7.979 |
+| gemm1 | 32 | D4 | 4 | 14 | 7.935 | 0.008 | 268 | 7.936 | 7.938 |
+| gemm1 | 32 | E, cuBLAS | – | – | 8.293 | 0.008 | 256 | 8.296 | 8.322 |
+| gemm2 | 4 | A, read only | 4 | 0 | 0.504 | 0.002 | 263 | 0.504 | 0.505 |
+| gemm2 | 4 | B, V1 | 1 | 40 | 0.689 | 0.004 | 193 | 0.699 | 0.700 |
+| gemm2 | 4 | B-copy | 1 | 40 | 0.683 | 0.004 | 194 | 0.685 | 0.694 |
+| gemm2 | 4 | C, no math | 1 | 40 | 0.634 | 0.002 | 209 | 0.633 | 0.641 |
+| gemm2 | 4 | D2 | 2 | 28 | 0.612 | 0.002 | 217 | 0.610 | 0.618 |
+| gemm2 | 4 | D4 | 4 | 14 | 0.521 | 0.002 | 254 | 0.521 | 0.523 |
+| gemm2 | 4 | E, cuBLAS | – | – | 0.655 | 0.003 | 202 | 0.659 | 0.663 |
+| gemm2 | 32 | A, read only | 4 | 0 | 3.923 | 0.003 | 271 | 3.923 | 3.917 |
+| gemm2 | 32 | B, V1 | 1 | 40 | 4.638 | 0.015 | 229 | 4.672 | 4.747 |
+| gemm2 | 32 | B-copy | 1 | 40 | 4.616 | 0.013 | 230 | 4.643 | 4.719 |
+| gemm2 | 32 | C, no math | 1 | 40 | 4.412 | 0.010 | 241 | 4.400 | 4.461 |
+| gemm2 | 32 | D2 | 2 | 28 | 4.139 | 0.004 | 256 | 4.136 | 4.153 |
+| gemm2 | 32 | D4 | 4 | 14 | 4.028 | 0.005 | 264 | 4.028 | 4.030 |
+| gemm2 | 32 | E, cuBLAS | – | – | 5.229 | 0.017 | 203 | 5.231 | 5.359 |
+
+**Ratios of interleaved p50s.** The rules decide on the first column only.
+
+| Ratio (run 1 / run 2) | gemm1, 4 experts (decides) | gemm1, 32 | gemm2, 4 | gemm2, 32 |
+|---|---|---|---|---|
+| B / B-copy (control) | 1.01 / 1.01× | 1.00 / 1.01× | 1.01 / 1.01× | 1.00 / 1.01× |
+| Rule 1: B / A | 1.18 / 1.20× | 1.12 / 1.14× | 1.37 / 1.39× | 1.18 / 1.21× |
+| Rule 2: C / best D | **1.04 / 1.04× (D2)** | 1.06 / 1.06× (D4) | 1.22 / 1.23× (D4) | 1.10 / 1.11× (D4) |
+| Rule 3: B / C | 1.06 / 1.07× | 1.04 / 1.05× | 1.09 / 1.09× | 1.05 / 1.06× |
+| B / E (cuBLAS) | 1.12 / 1.13× | 1.06 / 1.07× | 1.05 / 1.06× | 0.89 / 0.89× |
+| E / A | 1.05 / 1.06× | 1.06 / 1.06× | 1.30 / 1.31× | 1.33 / 1.37× |
+
+**The two GEMMs together.**
+
+| gemm1 + gemm2, sum of p50s, ms (run 1 / run 2) | 4 experts | 32 experts |
+|---|---|---|
+| V1 | 1.86 / 1.89 | 13.40 / 13.63 |
+| cuBLAS, as in V0 | 1.70 / 1.71 | 13.52 / 13.68 |
+| A, the fastest read we could write | 1.50 / 1.50 | 11.75 / 11.74 |
+
+**Profiler.** Each cell is run 1 / run 2.
+
+| Kernel (run 1 / run 2) | Shape | DRAM bandwidth, % of peak | SM clock (GHz) | DRAM bytes / weight bytes | Average SM busy vs busiest SM | Active warps per SM (max 32) | Registers per thread |
+|---|---|---|---|---|---|---|---|
+| A, read only | gemm1 | 98 / 98% | 1.02 / 1.03 | 1.15 / 1.15× | 98 / 97% | 35 / 40 | 41 |
+| C, no math | gemm1 | 90 / 90% | 1.53 / 1.54 | 1.17 / 1.17× | 92 / 92% | 8 / 8 | 56 |
+| D2 | gemm1 | 93 / 93% | 1.53 / 1.53 | 1.16 / 1.16× | 89 / 88% | 16 / 16 | 56 |
+| D4 | gemm1 | 93 / 93% | 1.53 / 1.52 | 1.17 / 1.17× | 89 / 89% | 31 / 31 | 56 |
+| B-copy | gemm1 | 86 / 85% | 1.53 / 1.53 | 1.17 / 1.17× | 92 / 91% | 8 / 8 | 88 |
+| V1 in the layer | gemm1 | 81 / 75% | 1.27 / 1.04 | 1.17 / 1.18× | 91 / 90% | 10 / 11 | 90 |
+| cuBLAS in V0, one expert | gemm1 | 95 / 95% | 1.54 / 1.51 | 1.16 / 1.16× | 99 / 99% | 18 / 18 | 64 |
+| V1 in the layer | gemm2 | 77 / 76% | 1.55 / 1.51 | 1.21 / 1.21× | 81 / 81% | 8 / 8 | 90 |
+| cuBLAS in V0, one expert | gemm2 | 92 / 91% | 1.54 / 1.52 | 1.32 / 1.33× | 97 / 97% | 12 / 11 | 44 |
+
+- **Columns.** Spread = p95 − p50. Weights read = weight bytes / p50. D2 and D4 are C with less shared
+  memory, so 2 or 4 blocks fit per SM. "Average SM busy vs busiest SM" is
+  `sm__cycles_active` avg / max: 100% means the work is spread evenly.
+- **H2e is refuted.** More blocks per SM make the deciding row 1.04× faster in both runs; the rule
+  needed 1.10×. With one block per SM, C already drives the memory at 90% of its peak.
+- **cuBLAS is already close to the ceiling at T = 1.** Over both GEMMs with 4 experts, V1 takes
+  1.86 ms, cuBLAS 1.70 ms and the fastest read 1.50 ms. So no kernel that reads all of these weights
+  can beat cuBLAS by much more than 1.14× here.
+- **V1's work is unevenly spread on gemm2.** Its average SM is busy 81% as long as the busiest one,
+  against 97% for cuBLAS. With 4 experts V1 has 92 working blocks for 40 SMs. D4, which fits them all
+  at once, is 1.22× faster than C, while D2 is only 1.04× faster. That fits uneven work better
+  than too few reads in flight, but it was not tested separately.
+- **V1 beats cuBLAS on gemm2 with 32 experts**: 4.64 vs 5.23 ms (1.13×; 1.13× in run 2). cuBLAS uses a
+  matrix-vector kernel there and reads 1.32× the weight bytes from DRAM; V1 reads 1.21×.
+  On gemm1 with 32 experts V1 is 1.06× slower, and the two GEMMs together are about even.
+- **Every kernel reads more than the weights.** Even A reads 1.15× the weight bytes from DRAM. ECC is
+  a likely cause, not confirmed.
+- **Limits of the profiler numbers.** Counters come from 14–17 replays of each kernel at unlocked
+  clocks. V1's gemm1 kernel was profiled at 1.04–1.27 GHz, not the usual 1.5, so its bandwidth is too
+  low; use B-copy's. The more than 32 active warps shown for A is the same kind of artifact.

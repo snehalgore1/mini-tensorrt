@@ -510,3 +510,21 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   overrun, and four seeded bugs (skipped weight, double-counted weight, dropped read, short A
   staging) are all caught. Not run on a GPU yet.
 - **Hypothesis.** H2e in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
+
+### D-MoE-31 · Weight-read diagnosis: keep the kernel's shared memory, balance the work next (approved 2026-12-22)
+- **Result.** H2e refuted (HYPOTHESES.md, RESULTS.md "weight-read diagnosis"). Fitting more blocks per
+  SM speeds up the deciding row by 1.04×, against the 1.10× the rule needed, in both runs. With one
+  block per SM the read-only kernel already uses 90% of peak DRAM bandwidth.
+- **Decision.** Do not shrink the streaming kernel's shared memory as the next change. V1 is unchanged.
+- **It would also be capped.** V1's kernel uses 90 registers per thread, which limits it to 2 blocks per
+  SM even with no shared memory. D4's 4 blocks are only possible because it does no math.
+- **Next step (proposed, not started).** Balance the work across SMs, as pre-registered for this
+  result. The clearest target is gemm2 at T = 1, where the average SM is busy 81% as long as the
+  busiest one.
+- **What to expect from it (estimate, not a measurement).** If every SM took the average time, V1's
+  two GEMMs would drop from 1.86 to about 1.62 ms, against 1.70 for cuBLAS. V1's whole layer at
+  T = 1 was 2.00 ms and V0's 1.80 in the H2c session, so the best case there is roughly a tie.
+- **Why the ceiling matters.** At T = 1 the fastest read takes 1.50 ms and cuBLAS 1.70, so no kernel can
+  win by much more than 1.14× on these GEMMs. Memory bandwidth caps V0 and V1 alike there.
+- **Open question from D-MoE-30, answered.** Colab does allow the hardware counters: Nsight Compute ran
+  in both runs.

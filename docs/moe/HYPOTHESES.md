@@ -435,6 +435,45 @@ benchmark has run on a GPU. It asks why V1 loses to V0 at small T. It changes no
   - Refuted by rule 1: the kernel is near what this T4 can read. Stop, and write up why V1 cannot
     win at small T.
 
+- **Verdict: refuted** (weight-read session 1, two runs, 2026-12-21 / 22; approved 2026-12-22). Rule 2
+  fails in both runs: letting more blocks fit per SM makes the deciding row 1.04× faster, and the
+  rule needed 1.10×. Rules 1 and 3 hold.
+  - **Run.** Colab T4 (sm_75, 40 SMs), CUDA 13.0, sha `af07fe7`. The benchmark and the profiler
+    commands ran twice. The pre-registration did not plan a repeat; run 1 is taken as the
+    deciding one, and run 2 gives the same answer on every rule.
+  - **Validity.** B and B-copy differ by 0.7% / 0.8% (limit 5%). Blocks per SM were 1 / 1 / 2 / 4, as
+    designed. A is faster than E in every row, so A stands as the ceiling.
+  - **Correctness gate.** The benchmark times a shape only after its own checks on that shape pass
+    (exact weight sums, B-copy bitwise equal to B, B vs E ≤ 1e-5), and both runs timed all four
+    cases. The printed output has **not been received**: the `--check` count, memcheck and
+    racecheck results, clocks and ECC mode are still to be added.
+  - **The rules, on gemm1 with 4 experts:**
+
+    | Rule | Needed | Run 1 | Run 2 | Result |
+    |---|---|---|---|---|
+    | 1. B / A | ≥ 1.10× | 1.18× | 1.20× | met |
+    | 2. C / best D (D2) | ≥ 1.10×, beyond the spread | 1.04× | 1.04× | **failed** |
+    | 3. B / C | < 1.10× | 1.06× | 1.07× | met |
+
+    In rule 2 the gain is real but small: 0.042 / 0.045 ms, against a spread of 0.012 / 0.004 ms.
+  - **Why it failed (profiler).** On gemm1 with one block per SM, C already uses 90% of peak DRAM
+    bandwidth. D2 and D4 reach 93% and A 98%. The memory was nearly full already, so more reads in
+    flight had little left to win.
+  - **Against the prediction.** I predicted supported; that was **wrong**.
+    - C / D, predicted 1.10–1.2× (4 experts) and 1.2–1.3× (32): **wrong**, 1.04× and 1.06×.
+    - The 20-block tail I flagged as the main risk is **not** the reason: with 32 experts the tail is
+      negligible and D still gains only 1.06×.
+    - B / A, predicted 1.2–1.35×: slightly lower, 1.18 / 1.20× (4 experts) and 1.12 / 1.14× (32).
+    - B / C, predicted 1.0–1.05×: slightly higher with 4 experts (1.06 / 1.07×), about as
+      predicted with 32 (1.04 / 1.05×).
+    - B / E, predicted about 1.18× and 1.15×: lower, 1.12 / 1.13× and 1.06 / 1.07×.
+  - **What is not explained.** Of the 0.18 ms between B and A (run 1), 37% is math (B − C), 24% is
+    blocks per SM (C − D2), and 39% is left over (D2 − A). Uneven work across SMs is the likely main
+    part of the 39%: D2's average SM is busy 89% as long as its busiest one, A's 98%. That was not
+    tested on its own.
+  - **What follows.** D2 and D4 also help with 32 experts, so the pre-registered next step is to
+    balance the work over the SMs (D-MoE-31).
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.
