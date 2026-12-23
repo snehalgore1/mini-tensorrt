@@ -354,7 +354,8 @@ grouped_gemm_k(const float* __restrict__ A, const float* __restrict__ W, float* 
 // 512 bytes per step, and the K tile doubles so that barriers stay as rare per byte read; 48 KB,
 // the most the T4 allows. The two groups take the even and the odd k of the warp's 64: their A
 // values are then neighbours in shared memory, not 32 floats apart, which would be the same bank
-// and a second pass on every read. Both widths fit one block per SM.
+// and a second pass on every read. Both widths fit one block per SM. V1 uses 128 (D-MoE-34); 64
+// is kept for V1-narrow, the ablation that H2f measured.
 constexpr int kSR = 8;  // rows per pass
 constexpr int kSThreads = 256;
 
@@ -568,9 +569,8 @@ void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* of
                  small_m_max, kSmallMMax);
     std::abort();
   }
-  if (small_cols == kSmallColsAuto) small_cols = Tk <= kSmallNarrowMaxTk ? 64 : 128;
   if (small_cols != 64 && small_cols != 128) {
-    std::fprintf(stderr, "moe::grouped_gemm_hybrid: small_cols=%d not in {0, 64, 128}\n",
+    std::fprintf(stderr, "moe::grouped_gemm_hybrid: small_cols=%d not in {64, 128}\n",
                  small_cols);
     std::abort();
   }

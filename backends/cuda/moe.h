@@ -66,20 +66,18 @@ void grouped_gemm(const float* A, const float* W, float* C, const int* offsets, 
 constexpr int kSmallMDefault = 16;
 constexpr int kSmallMMax = 32;
 
-// Columns per block of the streaming kernel (D-MoE-32). Auto takes 64 for at most
-// kSmallNarrowMaxTk rows in all, where few experts are used and 128-column blocks leave SMs idle
-// at the end of a launch, and 128 otherwise. The host knows Tk, so choosing needs no sync.
-constexpr int kSmallColsAuto = 0;
-constexpr int kSmallNarrowMaxTk = 16;
+// Columns per block of the streaming kernel: 64 or 128. 64 columns at small T (D-MoE-32) kept the
+// SMs busier but gained too little and slowed one T = 4 row, so V1 uses 128 (D-MoE-33, D-MoE-34).
+constexpr int kSmallColsDefault = 128;
 
 // V1 with the small-M path (D-MoE-24): the same contract as grouped_gemm, as two launches that
 // each read offsets on the device. Experts with 1..small_m_max rows go to a weight-streaming
 // kernel that reads each weight once per 8 rows; larger experts go to grouped_gemm's tiled
 // kernel. No host copy, no sync, bitwise repeatable. Aborts unless 1 <= small_m_max <= 32 and
-// small_cols is auto, 64 or 128.
+// small_cols is 64 or 128.
 void grouped_gemm_hybrid(const float* A, const float* W, float* C, const int* offsets, int Tk,
                          int E, int K, int N, cudaStream_t s,
-                         int small_m_max = kSmallMDefault, int small_cols = kSmallColsAuto);
+                         int small_m_max = kSmallMDefault, int small_cols = kSmallColsDefault);
 
 // Row-major C[M,N] = A[M,K] @ B[K,N] with cuBLAS. The handle must already be bound to the
 // intended stream (cublasSetStream) and given a fixed workspace (cublasSetWorkspace) so that

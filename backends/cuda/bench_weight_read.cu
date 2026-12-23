@@ -8,15 +8,15 @@
 //
 // Every kernel reads the same weights: U experts of W[32,K,N], one row per expert.
 //   A       read only, 4 blocks per SM, no shared memory: the read ceiling we can reach
-//   B       moe::grouped_gemm_hybrid with 128-column blocks: V1's path when H2e ran, except that
-//           it no longer launches blocks for untouched experts (B-copy still does)
+//   B       moe::grouped_gemm_hybrid with 128-column blocks: V1's path. Unlike when H2e ran, it
+//           launches no blocks for untouched experts (B-copy still does)
 //   B-copy  a copy of B's streaming kernel in this file. Control: it must match B bitwise and in
 //           time, otherwise C and D say nothing about B
 //   C       B-copy without the math: the same weight loads, A staging and barriers, but one integer
 //           add per weight in place of 8 shared-memory reads and 32 FMAs per load
 //   D2, D4  C with less shared memory per block, so 2 / 4 blocks fit on an SM instead of 1
 //   E       one cuBLAS SGEMM per expert, as in V0
-//   N       B with 64-column blocks: V1's path for T <= 4 since D-MoE-32
+//   N       B with 64-column blocks: V1-narrow's path at T <= 4, which H2f measured (D-MoE-32)
 // So C vs B isolates the math, D vs C the number of reads in flight, and U = 32 vs U = 4 the idle
 // SMs at the end of a launch (gemm1 has 45 working blocks per expert, gemm2 23, on 40 SMs).
 //

@@ -266,7 +266,7 @@ only in the stdout.
 V1 now sends experts with ≤ 16 rows (at most two passes over the weights) to the streaming
 kernel. `V1-sm8` and `V1-sm32` are the earlier thresholds, kept for comparison (D-MoE-28). H2d is
 pre-registered in `docs/moe/HYPOTHESES.md`; **both** runs below decide it. Since D-MoE-32, `V1`
-also differs in block width at T ≤ 4: to reproduce the H2d run, use `V1-wide` in place of `V1`.
+launches fewer blocks for unused experts at T ≤ 4; otherwise it is still the V1 of this run.
 
 Run blocks **1, 2, 3 and the sanitizers** from the Milestone 1B section unchanged. Step 3 must
 end with `0 failed`; the new checks have `V1-sm8` in their names. Then:
@@ -368,8 +368,12 @@ Send back the downloaded files, plus the notebook or the printed output of every
 
 ## MoE study, balancing the SMs (H2f)
 
-At T ≤ 4, V1's streaming kernel now works in 64-column blocks and launches fewer for unused experts
-(D-MoE-32). `V1-wide` keeps the 128-column blocks for comparison. H2f is pre-registered in
+Superseded by the next section: `V1` uses 128-column blocks again (D-MoE-34), and `V1-wide` no longer
+exists. To reproduce the H2f run, change the names in steps 5 and 6: `V1` in place of `V1-wide`, and
+`V1-narrow` in place of `V1`. Or build commit `90ed9f7`, where they still work as written.
+
+At T ≤ 4, V1's streaming kernel worked in 64-column blocks and launched fewer for unused experts
+(D-MoE-32). `V1-wide` kept the 128-column blocks for comparison. H2f is pre-registered in
 `docs/moe/HYPOTHESES.md`; **steps 4 and 5 decide it**, step 6 only explains it.
 
 Everything printed also goes to `/content/h2f_log.txt`, which step 7 downloads.
@@ -452,3 +456,62 @@ for f in sorted(glob.glob('/content/h2f_*')):
 ```
 
 Send back the six downloaded files. Nothing needs to be pasted.
+
+## MoE study, V1 back to 128 columns (D-MoE-34)
+
+V1 uses 128-column blocks at every T again. This run checks that on the GPU, then compares V0 with
+the current V1 at every T, which has not been measured before. There is no hypothesis to decide; the
+expected result is in `docs/ENGINEERING_DECISIONS.md` (D-MoE-34).
+
+Everything printed also goes to `/content/v1_128_log.txt`, which step 5 downloads.
+
+Run block **1** from the Milestone 1B section, then:
+
+```bash
+# 2. Build, and record the commit and the ECC setting
+%cd /content
+!rm -rf mini-tensorrt
+!git clone --branch feature/moe https://github.com/snehalgore1/mini-tensorrt.git
+%cd mini-tensorrt
+!git log --oneline -1 | tee /content/v1_128_log.txt
+!cmake -B build -DCMAKE_BUILD_TYPE=Release -DMTRT_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 > /dev/null
+!cmake --build build -j2 --target moe_cuda_test bench_weight_read bench_moe_cuda 2>&1 | tail -5
+!nvidia-smi --query-gpu=ecc.mode.current --format=csv | tee -a /content/v1_128_log.txt
+```
+
+```bash
+%%bash
+# 3. Correctness. Must show "375 passed, 0 failed", "32 passed, 0 failed", and 0 errors five times.
+cd /content/mini-tensorrt/build/backends/cuda
+SAN=$(command -v compute-sanitizer || echo /usr/local/cuda/bin/compute-sanitizer)
+{
+  ./moe_cuda_test | grep -E "FAIL|passed"
+  ./bench_weight_read --check | grep -E "FAIL|passed"
+  for t in memcheck racecheck synccheck; do
+    echo "$t moe_cuda_test"; $SAN --tool $t ./moe_cuda_test | tail -2; done
+  for t in memcheck racecheck; do
+    echo "$t bench_weight_read"; $SAN --tool $t ./bench_weight_read --check | tail -2; done
+} 2>&1 | tee -a /content/v1_128_log.txt
+```
+
+Stop here if anything failed, and send the log.
+
+```bash
+%%bash
+# 4. V0 against the current V1, all seven T and three routings (roughly 15 minutes)
+cd /content/mini-tensorrt
+Q="nvidia-smi --query-gpu=clocks.sm,clocks.mem,temperature.gpu,power.draw --format=csv,noheader"
+{ $Q
+  ./build/backends/cuda/bench_moe_cuda --variants V0,V1 --stages --sha $(git rev-parse --short HEAD) --csv /content/v1_128_v0_v1.csv
+  $Q; } 2>&1 | tee -a /content/v1_128_log.txt
+```
+
+```python
+# 5. Download the results (/content is wiped on disconnect)
+import glob
+from google.colab import files
+for f in sorted(glob.glob('/content/v1_128_*')):
+    files.download(f)
+```
+
+Send back the two downloaded files. Nothing needs to be pasted.

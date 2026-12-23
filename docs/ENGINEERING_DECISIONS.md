@@ -573,8 +573,8 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Result.** H2f refuted by both rules (HYPOTHESES.md, RESULTS.md "64-column blocks"). The two GEMMs get
   1.037× faster with 4 experts, against the 1.05× needed, and the layer gets 0.130 ms slower at uniform
   T = 4 (spread 0.050 ms).
-- **Decision.** V1 goes back to 128-column blocks at every T, as pre-registered for this result. **Not done
-  yet:** it is its own plan and commit. Until then V1 in the code still uses 64 columns at T ≤ 4.
+- **Decision.** V1 goes back to 128-column blocks at every T, as pre-registered for this result. It is its
+  own plan and commit: D-MoE-34.
 - **What we learned.** The change roughly halved the imbalance on gemm2: the average SM went from 81% to 91%
   as busy as the busiest one. But narrower blocks read 5–8% more from DRAM for
   the same weights, and this kernel is limited mostly by memory bandwidth.
@@ -588,3 +588,30 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Where V1 stands.** At T = 1, with 64 columns, it takes 1.95 ms and V0 1.82 ms. All of that gap is in
   gemm1 (1.22 against 1.06 ms); on gemm2 V1 is slightly faster (0.65 against 0.68 ms). Going back to
   128 columns gives up that gemm2 lead, about 0.07 ms.
+
+### D-MoE-34 · V1 back to 128-column blocks at every T (approved 2026-12-22)
+- **Why.** H2f was refuted by rule 1, and the consequence fixed in advance was to go back (D-MoE-33).
+- **What changes.** The automatic width choice is gone: the streaming kernel uses 128 columns unless a
+  caller asks for 64. V1 keeps the fewer launches for unused experts from D-MoE-32.
+- **What it costs, from the H2f session's V1 and V1-wide rows.** V1 gets slower where 64 columns helped:
+  about 0.07 ms at T = 1, all routings, and at same4 T = 4. It gets 0.13 ms faster at uniform T = 4.
+- **Names.** `V1-wide` is removed, because it would be the same as V1. `V1-narrow` is new and is exactly the
+  V1 that H2f measured: 64 columns up to 16 routed rows, 128 above. In the H2f data, `V1-wide` is
+  today's V1 and `V1` is today's `V1-narrow`.
+- **Why keep the 64-column kernel.** H2f could not be reproduced without it.
+- **Tests.** The width check now calls the kernel with its default arguments, as V1 does, and requires 128
+  columns at every size. On the previous kernel it fails in exactly the six cases with at most 16
+  rows. Expected on the T4: 375 checks in `moe_cuda_test` and 32 in `bench_weight_read --check`, as
+  before.
+- **Local checks (no GPU).** The clang CUDA type-check is clean and the CPU tests pass. On the host emulator,
+  with the same reductions as in D-MoE-32, `moe_cuda_test` passes 373 / 373 and
+  `bench_weight_read --check` 32 / 32. Over 12 whole-layer cases (T = 1 to 64), V1 equals the previous
+  commit's V1-wide and V1-narrow its V1, in output bits and in blocks launched; V0 and the other V1
+  ablations are unchanged. **Not run on a GPU yet.**
+- **Seeded bugs.** Bringing the narrow width back into V1's kernel path is caught, in the kernel and as the
+  default. Passing the wrong width in `moe_layer.cpp` is not caught by the test file, only by that
+  whole-layer comparison, which is not part of the repo.
+- **Measurement (proposed, no hypothesis).** V0 against V1 at all seven T. The last full table used
+  threshold 8 (H2c). The current V1 has only been compared with V0 at T = 16, in the H2f session.
+- **What I expect (estimate, made before the run).** V1 slower than V0 in all 21 rows, about 0.90–0.92× at
+  T = 1.

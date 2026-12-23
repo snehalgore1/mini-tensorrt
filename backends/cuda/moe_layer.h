@@ -17,19 +17,20 @@
 //              routing host-visible (D2H + sync + the GPU idling while the host waits). It is a
 //              measurement device, not a deployable path: it is only valid while the routing is
 //              unchanged since prepare_oracle().
-//   V1         sync-free (D-MoE-22, D-MoE-24, D-MoE-28, D-MoE-32): the same kernels as V0 except
+//   V1         sync-free (D-MoE-22, D-MoE-24, D-MoE-28, D-MoE-34): the same kernels as V0 except
 //              the expert GEMMs, which are moe::grouped_gemm_hybrid: experts with <= 16 rows go
-//              to a weight-streaming kernel (64-column blocks up to T*k = 16 rows, so T <= 4
-//              for GPT-OSS, and 128 above), larger ones to the 64x128 tiled kernel; both read
-//              offsets ON THE DEVICE. No D2H copy, no synchronize.
+//              to a weight-streaming kernel (128-column blocks), larger ones to the 64x128 tiled
+//              kernel; both read offsets ON THE DEVICE. No D2H copy, no synchronize.
 //   V1-tiled   ablation: V1 with the tiled kernel for every expert (moe::grouped_gemm, the
 //              kernel H2 measured).
-//   V1-wide    ablation: V1 with 128-column blocks at every T, as before D-MoE-32. At T <= 4 it
-//              still skips the launch slots of unused experts, which the older V1 did not.
-//   V1-sm8     ablation: V1-wide with the D-MoE-26 threshold (experts with <= 8 rows take the
+//   V1-narrow  ablation: V1 with 64-column blocks up to T*k = 16 rows (T <= 4 for GPT-OSS), the V1
+//              that H2f measured (D-MoE-32).
+//   V1-sm8     ablation: V1 with the D-MoE-26 threshold (experts with <= 8 rows take the
 //              streaming kernel), the V1 that H2c measured.
-//   V1-sm32    ablation: V1-wide with the D-MoE-24 threshold (experts with <= 32 rows take the
+//   V1-sm32    ablation: V1 with the D-MoE-24 threshold (experts with <= 32 rows take the
 //              streaming kernel), the V1 that H2b measured.
+// Since D-MoE-32, V1 and its hybrid ablations launch the streaming kernel for min(E, T*k) expert
+// slots; the V1s that H2b, H2c and H2d measured launched it for all E.
 //
 // Routing source: by default dispatch consumes the router's own top-k output. For the study,
 // set_forced_routing() uploads synthetic (idx, w) once; the router and top-k STILL run every
@@ -59,7 +60,7 @@ struct MoEWeightsHost {
   const float* b2;          // [E, H]
 };
 
-enum class MoEVariant { kV0, kV0Oracle, kV1, kV1Tiled, kV1Wide, kV1Sm8, kV1Sm32 };
+enum class MoEVariant { kV0, kV0Oracle, kV1, kV1Tiled, kV1Narrow, kV1Sm8, kV1Sm32 };
 const char* variant_name(MoEVariant v);
 
 // Stage boundaries for the instrumented (H5) runs. Events are recorded on the layer stream

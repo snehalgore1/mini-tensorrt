@@ -4,7 +4,7 @@
 //   ./build/backends/cuda/bench_moe_cuda [--T 1,4,16,64,256,1024,4096]
 //       [--routing uniform,zipf,same4] [--iters 200] [--warmup 20] [--stages]
 //       [--check-max-T 64] [--no-scrub] [--sha <git sha>] [--csv path]
-//       [--variants V0,V0-oracle]   (any of V0, V0-oracle, V1, V1-tiled, V1-wide, V1-sm8,
+//       [--variants V0,V0-oracle]   (any of V0, V0-oracle, V1, V1-tiled, V1-narrow, V1-sm8,
 //                                    V1-sm32; first = reference)
 //
 // Variants (moe_layer.h): only those named in --variants are run and interleaved. Compare
@@ -201,7 +201,7 @@ int main(int argc, char** argv) {
         else if (name == "V0-oracle") variants.push_back(MoEVariant::kV0Oracle);
         else if (name == "V1") variants.push_back(MoEVariant::kV1);
         else if (name == "V1-tiled") variants.push_back(MoEVariant::kV1Tiled);
-        else if (name == "V1-wide") variants.push_back(MoEVariant::kV1Wide);
+        else if (name == "V1-narrow") variants.push_back(MoEVariant::kV1Narrow);
         else if (name == "V1-sm8") variants.push_back(MoEVariant::kV1Sm8);
         else if (name == "V1-sm32") variants.push_back(MoEVariant::kV1Sm32);
         else { std::fprintf(stderr, "unknown variant %s\n", name.c_str()); return 2; }
