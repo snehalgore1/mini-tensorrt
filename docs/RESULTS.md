@@ -1110,3 +1110,133 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
 - **Limits of the profiler numbers.** Counters come from 14–17 replays of each kernel at unlocked
   clocks. V1's gemm1 kernel was profiled at 1.04–1.27 GHz, not the usual 1.5, so its bandwidth is too
   low; use B-copy's. The more than 32 active warps shown for A is the same kind of artifact.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): 64-column blocks, H2f
+
+- **What was run.** Sha `90ed9f7` (D-MoE-32), where V1's streaming kernel uses 64-column blocks at T ≤ 4.
+  `bench_weight_read` times that kernel alone, at 64 columns (N) and 128 (B). `bench_moe_cuda` times
+  the whole layer at both widths, as V1 and V1-wide.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0, ECC on.
+  Clocks not lockable: between benchmarks the SM clock read 1545–1590 MHz, at 76–78 °C.
+- **Commands** (`colab/README.md`, "MoE study, balancing the SMs (H2f)"). 200 iterations after 20
+  warm-up, interleaved, L2 scrubbed. Then Nsight Compute 2025.3.1 with `--clock-control none`.
+- **Correctness gate.** `moe_cuda_test` 375 / 375 and `bench_weight_read --check` 32 / 32. Memcheck and
+  racecheck report 0 errors on both programs, and synccheck 0 on `moe_cuda_test`.
+- **Repeats.** One run, which decides.
+- **Raw data.** `docs/moe/data/`: `bench_weight_read_h2f_s1.csv`, `bench_moe_cuda_h2f_wide_s1.csv`,
+  `bench_moe_cuda_h2f_v0_s1.csv`, `ncu_v1_h2f_s1.txt`, `ncu_v1wide_h2f_s1.txt`, `h2f_s1_stdout.txt`.
+
+**Rule 1, the kernel alone.** 4 experts, gemm1 + gemm2: 1.933 ms at 128 columns, 1.865 ms at 64. That is
+**1.037×**, and the rule needed 1.05×. The difference is 0.069 ms, the two spreads added are 0.017 ms.
+
+| Ratio of interleaved p50s | **Sum, 4 experts (decides)** | gemm1, 4 | gemm2, 4 | Sum, 32 | gemm1, 32 | gemm2, 32 |
+|---|---|---|---|---|---|---|
+| **B / N (64 columns)** | **1.037×** | 1.001× | 1.104× | 0.966× | 0.953× | 0.991× |
+| B-copy / N | 1.036× | 1.001× | 1.102× | 0.966× | 0.954× | 0.991× |
+| B / B-copy (control) | 1.001× | 1.000× | 1.002× | 1.000× | 0.999× | 1.001× |
+| E / N (cuBLAS against 64 columns) | 0.929× | 0.868× | 1.045× | 0.950× | 0.859× | 1.130× |
+| E / B (cuBLAS against 128 columns) | 0.896× | 0.867× | 0.947× | 0.983× | 0.901× | 1.139× |
+
+**Rule 2, the whole layer.** V1 is slower than V1-wide beyond the spread in **one of the six** deciding
+rows (T = 1 and 4); the rule allowed none.
+
+| Routing | T | Experts | V1-wide p50 (ms) | V1 p50 (ms) | V1-wide / V1 | V1 − V1-wide (ms) | Spread (ms) | Slower beyond the spread? |
+|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.987 | 1.918 | 1.036× | -0.068 | 0.947 | no |
+| zipf | 1 | 4 | 1.972 | 1.906 | 1.035× | -0.066 | 0.959 | no |
+| same4 | 1 | 4 | 1.976 | 1.908 | 1.036× | -0.069 | 0.951 | no |
+| uniform | 4 | 14 | 6.331 | 6.461 | 0.980× | +0.130 | 0.050 | **yes, fails rule 2** |
+| zipf | 4 | 9 | 4.264 | 4.284 | 0.995× | +0.021 | 0.024 | no |
+| same4 | 4 | 4 | 2.052 | 1.981 | 1.036× | -0.072 | 0.174 | no |
+| uniform | 16 | 27 | 12.060 | 12.060 | 1.000× | 0.000 | 0.084 | identical code |
+| zipf | 16 | 21 | 10.392 | 10.398 | 0.999× | +0.006 | 0.081 | identical code |
+| same4 | 16 | 4 | 4.101 | 4.100 | 1.000× | -0.001 | 0.046 | identical code |
+
+**The two expert GEMMs inside the layer** (medians from separate instrumented runs, V1-wide → V1).
+
+| Routing | T | gemm1: V1-wide → V1 (ms) | gemm2: V1-wide → V1 (ms) |
+|---|---|---|---|
+| uniform | 1 | 1.204 → 1.209 (+0.4%) | 0.705 → 0.642 (-8.9%) |
+| zipf | 1 | 1.199 → 1.208 (+0.8%) | 0.700 → 0.637 (-9.0%) |
+| same4 | 1 | 1.200 → 1.210 (+0.8%) | 0.702 → 0.642 (-8.5%) |
+| uniform | 4 | 3.985 → 4.309 (+8.1%) | 2.212 → 2.178 (-1.5%) |
+| zipf | 4 | 2.687 → 2.795 (+4.0%) | 1.472 → 1.457 (-1.0%) |
+| same4 | 4 | 1.229 → 1.245 (+1.3%) | 0.721 → 0.666 (-7.6%) |
+
+**V0 against V1, same session** (does not decide).
+
+| Routing | T | Experts | V0 p50 (ms) | V1 p50 (ms) | V0 / V1 | V1 − V0 (ms) | Spread (ms) |
+|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.823 | 1.948 | 0.936× | +0.125 | 0.781 |
+| zipf | 1 | 4 | 1.823 | 1.949 | 0.935× | +0.126 | 0.783 |
+| same4 | 1 | 4 | 1.823 | 1.950 | 0.935× | +0.127 | 0.783 |
+| uniform | 4 | 14 | 6.136 | 6.613 | 0.928× | +0.478 | 0.049 |
+| zipf | 4 | 9 | 3.916 | 4.432 | 0.883× | +0.516 | 0.101 |
+| same4 | 4 | 4 | 1.737 | 2.062 | 0.842× | +0.325 | 0.331 |
+| uniform | 16 | 27 | 11.287 | 12.269 | 0.920× | +0.982 | 0.104 |
+| zipf | 16 | 21 | 9.080 | 10.467 | 0.867× | +1.387 | 0.085 |
+| same4 | 16 | 4 | 2.090 | 4.274 | 0.489× | +2.184 | 0.045 |
+
+**All kernel timings.**
+
+| Shape | Experts | Kernel | p50 (ms) | Spread (ms) | Weights read (GB/s) | Back-to-back p50 (ms) |
+|---|---|---|---|---|---|---|
+| gemm1 | 4 | A, read only | 0.991 | 0.003 | 268 | 0.991 |
+| gemm1 | 4 | B, 128 columns | 1.216 | 0.011 | 218 | 1.227 |
+| gemm1 | 4 | B-copy, original kernel | 1.216 | 0.011 | 218 | 1.217 |
+| gemm1 | 4 | C, no math | 1.128 | 0.006 | 235 | 1.125 |
+| gemm1 | 4 | D2 | 1.077 | 0.004 | 246 | 1.073 |
+| gemm1 | 4 | D4 | 1.089 | 0.006 | 244 | 1.082 |
+| gemm1 | 4 | E, cuBLAS | 1.054 | 0.002 | 252 | 1.054 |
+| gemm1 | 4 | **N, 64 columns** | 1.215 | 0.010 | 218 | 1.232 |
+| gemm1 | 32 | A, read only | 7.823 | 0.004 | 271 | 7.823 |
+| gemm1 | 32 | B, 128 columns | 9.317 | 0.091 | 228 | 9.335 |
+| gemm1 | 32 | B-copy, original kernel | 9.324 | 0.084 | 228 | 9.388 |
+| gemm1 | 32 | C, no math | 8.602 | 0.051 | 247 | 8.535 |
+| gemm1 | 32 | D2 | 8.000 | 0.020 | 265 | 8.000 |
+| gemm1 | 32 | D4 | 7.946 | 0.010 | 267 | 7.944 |
+| gemm1 | 32 | E, cuBLAS | 8.399 | 0.017 | 253 | 8.403 |
+| gemm1 | 32 | **N, 64 columns** | 9.775 | 0.059 | 217 | 10.183 |
+| gemm2 | 4 | A, read only | 0.504 | 0.002 | 263 | 0.504 |
+| gemm2 | 4 | B, 128 columns | 0.718 | 0.006 | 185 | 0.729 |
+| gemm2 | 4 | B-copy, original kernel | 0.716 | 0.005 | 185 | 0.716 |
+| gemm2 | 4 | C, no math | 0.653 | 0.003 | 203 | 0.650 |
+| gemm2 | 4 | D2 | 0.627 | 0.002 | 212 | 0.622 |
+| gemm2 | 4 | D4 | 0.525 | 0.002 | 253 | 0.524 |
+| gemm2 | 4 | E, cuBLAS | 0.679 | 0.005 | 195 | 0.677 |
+| gemm2 | 4 | **N, 64 columns** | 0.650 | 0.005 | 204 | 0.664 |
+| gemm2 | 32 | A, read only | 3.918 | 0.003 | 271 | 3.918 |
+| gemm2 | 32 | B, 128 columns | 4.867 | 0.038 | 218 | 4.868 |
+| gemm2 | 32 | B-copy, original kernel | 4.864 | 0.037 | 218 | 4.859 |
+| gemm2 | 32 | C, no math | 4.520 | 0.019 | 235 | 4.460 |
+| gemm2 | 32 | D2 | 4.170 | 0.006 | 255 | 4.159 |
+| gemm2 | 32 | D4 | 4.033 | 0.006 | 263 | 4.031 |
+| gemm2 | 32 | E, cuBLAS | 5.545 | 0.042 | 192 | 5.467 |
+| gemm2 | 32 | **N, 64 columns** | 4.909 | 0.035 | 216 | 4.985 |
+
+**Profiler.**
+
+| Streaming kernel in the layer (same4, T = 1) | Shape | Average SM busy vs busiest SM | DRAM read (MB) | DRAM bytes / weight bytes | DRAM bandwidth, % of peak | SM clock (GHz) |
+|---|---|---|---|---|---|---|
+| V1-wide, 128 columns | gemm1 | 91% | 312.0 | 1.18× | 75% | 1.02 |
+| V1, 64 columns | gemm1 | 98% | 336.7 | 1.27× | 92% | 1.33 |
+| V1-wide, 128 columns | gemm2 | 81% | 160.1 | 1.21× | 77% | 1.50 |
+| V1, 64 columns | gemm2 | 91% | 167.3 | 1.26× | 88% | 1.53 |
+
+- **Columns.** Spread = p95 − p50; where two variants are compared, the larger of the two. Weights read =
+  weight bytes / p50. "Average SM busy vs busiest SM" is `sm__cycles_active` avg / max: 100% means the
+  work is spread evenly.
+- **H2f is refuted, by both rules.** 64 columns make the two GEMMs 1.037× faster with 4 experts, less than
+  the 1.05× needed, and make the layer 0.130 ms slower at uniform T = 4.
+- **The SMs are better balanced.** The average SM is busy 91% as long as the busiest one on gemm2 (81% at
+  128 columns), and 98% on gemm1 (91%).
+- **The narrower blocks read more from DRAM for the same weights:** 1.08× as many bytes on gemm1 and 1.05×
+  on gemm2. The 128-column byte counts are within 0.2% of the H2e session's. The cause is not known.
+- **It helps only where the work was most uneven.** gemm2 with 4 experts gains 1.10×. gemm1 with 4 experts
+  gains nothing, and with 32 experts both shapes are slower (gemm1 0.95×, gemm2 0.99×).
+- **On gemm2 with 4 experts, 64 columns beat cuBLAS** by 1.045×. On gemm1 cuBLAS is still faster, 0.868×.
+- **V1 is slower than V0 in all nine rows.** At T = 1 it takes 1.95 ms against 1.82 ms (0.94×).
+- **This session ran slower than H2e's for our kernels.** B-copy, unchanged code, took 3–5% longer with 4
+  experts, while A was within 0.2%. The ratios compare interleaved kernels, so they do not depend on it.
+- **Limits of the profiler numbers.** One profiler run per variant, 14 replays per kernel, unlocked clocks.
+  gemm1 was profiled at 1.02 GHz for V1-wide and 1.33 GHz for V1, so do not compare their bandwidths.

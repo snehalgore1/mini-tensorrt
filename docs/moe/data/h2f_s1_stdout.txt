@@ -1,0 +1,237 @@
+90ed9f7 MoE GPU: 64-column streaming blocks at T <= 4, V1-wide ablation, H2f pre-registered (D-MoE-32)
+Tue Dec 22 21:24:52 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  Tesla T4                       Off |   00000000:00:04.0 Off |                    0 |
+| N/A   47C    P8              9W /   70W |       0MiB /  15360MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+ecc.mode.current
+Enabled
+[MOE-CUDA] 375 passed, 0 failed -> all passed
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+memcheck moe_cuda_test
+[MOE-CUDA] 375 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+racecheck moe_cuda_test
+[MOE-CUDA] 375 passed, 0 failed -> all passed
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+synccheck moe_cuda_test
+[MOE-CUDA] 375 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+memcheck bench_weight_read
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+racecheck bench_weight_read
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+1590 MHz, 5000 MHz, 76, 41.33 W
+# device=Tesla T4 sm_75 SMs=40 max_sm_clock_MHz=1590 mem_clock_MHz=5001 bus_bits=256 spec_bw_GBps=320.1 max_smem_bytes=49152 driver=13000 runtime=13000 sha=90ed9f7
+# E=32 rows_per_expert=1 fp32 iters=200 warmup=20 b2b=50 l2_scrub=1 order=shuffled
+# per block: A: 4 block(s)/SM, 0 B shared, 41 regs; B: 1 block(s)/SM, 40960 B shared, 88 regs; B-copy: 1 block(s)/SM, 40960 B shared, 88 regs; C: 1 block(s)/SM, 40960 B shared, 56 regs; D2: 2 block(s)/SM, 28672 B shared, 56 regs; D4: 4 block(s)/SM, 14336 B shared, 56 regs;
+[WEIGHT-READ] gemm1 U=4 A: every weight read once                  PASS
+[WEIGHT-READ] gemm1 U=4 C: every weight read once                  PASS
+[WEIGHT-READ] gemm1 U=4 D2: every weight read once                 PASS
+[WEIGHT-READ] gemm1 U=4 D4: every weight read once                 PASS
+[WEIGHT-READ] gemm1 U=4 B-copy == B (bitwise)                      PASS
+[WEIGHT-READ] gemm1 U=4 N repeats bitwise                          PASS
+[WEIGHT-READ] gemm1 U=4 B vs E normwise <= 1e-5                    PASS
+[WEIGHT-READ] gemm1 U=4 N vs E normwise <= 1e-5                    PASS
+gemm1 U= 4 A       blocks/SM= 4 p50=  0.9912 ms p95=  0.9942 mean=  0.9914 cv=0.002   267.8 GB/s  alone p50=  0.9912 ms
+gemm1 U= 4 B       blocks/SM= 1 p50=  1.2158 ms p95=  1.2272 mean=  1.2183 cv=0.016   218.3 GB/s  alone p50=  1.2267 ms
+gemm1 U= 4 B-copy  blocks/SM= 1 p50=  1.2159 ms p95=  1.2270 mean=  1.2186 cv=0.016   218.3 GB/s  alone p50=  1.2165 ms
+gemm1 U= 4 C       blocks/SM= 1 p50=  1.1284 ms p95=  1.1342 mean=  1.1300 cv=0.009   235.2 GB/s  alone p50=  1.1249 ms
+gemm1 U= 4 D2      blocks/SM= 2 p50=  1.0774 ms p95=  1.0814 mean=  1.0784 cv=0.005   246.4 GB/s  alone p50=  1.0732 ms
+gemm1 U= 4 D4      blocks/SM= 4 p50=  1.0885 ms p95=  1.0942 mean=  1.0865 cv=0.007   243.8 GB/s  alone p50=  1.0821 ms
+gemm1 U= 4 E       blocks/SM=-1 p50=  1.0538 ms p95=  1.0562 mean=  1.0540 cv=0.002   251.9 GB/s  alone p50=  1.0543 ms
+gemm1 U= 4 N       blocks/SM=-1 p50=  1.2145 ms p95=  1.2244 mean=  1.2165 cv=0.012   218.5 GB/s  alone p50=  1.2317 ms
+  control, should be 1.0:            B/B-copy = 1.000x  (diff -0.0001 ms, spread 0.0114 ms, alone 1.008x)
+  room to improve (rule 1, >= 1.10): B/A = 1.227x  (diff +0.2245 ms, spread 0.0114 ms, alone 1.238x)
+  reads in flight (rule 2, >= 1.10): C/D2 = 1.047x  (diff +0.0511 ms, spread 0.0058 ms, alone 1.048x)
+  math cost (rule 3, < 1.10):        B/C = 1.077x  (diff +0.0873 ms, spread 0.0114 ms, alone 1.091x)
+  gap to cuBLAS:                     B/E = 1.154x  (diff +0.1620 ms, spread 0.0114 ms, alone 1.164x)
+  64-column blocks (H2f):            B/N = 1.001x  (diff +0.0013 ms, spread 0.0114 ms, alone 0.996x)
+  64-column gap to cuBLAS:           N/E = 1.152x  (diff +0.1606 ms, spread 0.0100 ms, alone 1.168x)
+[WEIGHT-READ] gemm1 U=32 A: every weight read once                 PASS
+[WEIGHT-READ] gemm1 U=32 C: every weight read once                 PASS
+[WEIGHT-READ] gemm1 U=32 D2: every weight read once                PASS
+[WEIGHT-READ] gemm1 U=32 D4: every weight read once                PASS
+[WEIGHT-READ] gemm1 U=32 B-copy == B (bitwise)                     PASS
+[WEIGHT-READ] gemm1 U=32 N repeats bitwise                         PASS
+[WEIGHT-READ] gemm1 U=32 B vs E normwise <= 1e-5                   PASS
+[WEIGHT-READ] gemm1 U=32 N vs E normwise <= 1e-5                   PASS
+gemm1 U=32 A       blocks/SM= 4 p50=  7.8233 ms p95=  7.8273 mean=  7.8198 cv=0.001   271.4 GB/s  alone p50=  7.8231 ms
+gemm1 U=32 B       blocks/SM= 1 p50=  9.3174 ms p95=  9.4086 mean=  9.3047 cv=0.008   227.9 GB/s  alone p50=  9.3346 ms
+gemm1 U=32 B-copy  blocks/SM= 1 p50=  9.3242 ms p95=  9.4083 mean=  9.3075 cv=0.007   227.7 GB/s  alone p50=  9.3880 ms
+gemm1 U=32 C       blocks/SM= 1 p50=  8.6016 ms p95=  8.6522 mean=  8.6030 cv=0.003   246.9 GB/s  alone p50=  8.5346 ms
+gemm1 U=32 D2      blocks/SM= 2 p50=  7.9995 ms p95=  8.0197 mean=  8.0011 cv=0.001   265.4 GB/s  alone p50=  7.9995 ms
+gemm1 U=32 D4      blocks/SM= 4 p50=  7.9456 ms p95=  7.9554 mean=  7.9459 cv=0.001   267.2 GB/s  alone p50=  7.9442 ms
+gemm1 U=32 E       blocks/SM=-1 p50=  8.3994 ms p95=  8.4167 mean=  8.3994 cv=0.001   252.8 GB/s  alone p50=  8.4025 ms
+gemm1 U=32 N       blocks/SM=-1 p50=  9.7751 ms p95=  9.8339 mean=  9.7668 cv=0.006   217.2 GB/s  alone p50= 10.1830 ms
+  control, should be 1.0:            B/B-copy = 0.999x  (diff -0.0068 ms, spread 0.0912 ms, alone 0.994x)
+  room to improve (rule 1, >= 1.10): B/A = 1.191x  (diff +1.4941 ms, spread 0.0912 ms, alone 1.193x)
+  reads in flight (rule 2, >= 1.10): C/D4 = 1.083x  (diff +0.6560 ms, spread 0.0506 ms, alone 1.074x)
+  math cost (rule 3, < 1.10):        B/C = 1.083x  (diff +0.7158 ms, spread 0.0912 ms, alone 1.094x)
+  gap to cuBLAS:                     B/E = 1.109x  (diff +0.9180 ms, spread 0.0912 ms, alone 1.111x)
+  64-column blocks (H2f):            B/N = 0.953x  (diff -0.4577 ms, spread 0.0912 ms, alone 0.917x)
+  64-column gap to cuBLAS:           N/E = 1.164x  (diff +1.3757 ms, spread 0.0588 ms, alone 1.212x)
+[WEIGHT-READ] gemm2 U=4 A: every weight read once                  PASS
+[WEIGHT-READ] gemm2 U=4 C: every weight read once                  PASS
+[WEIGHT-READ] gemm2 U=4 D2: every weight read once                 PASS
+[WEIGHT-READ] gemm2 U=4 D4: every weight read once                 PASS
+[WEIGHT-READ] gemm2 U=4 B-copy == B (bitwise)                      PASS
+[WEIGHT-READ] gemm2 U=4 N repeats bitwise                          PASS
+[WEIGHT-READ] gemm2 U=4 B vs E normwise <= 1e-5                    PASS
+[WEIGHT-READ] gemm2 U=4 N vs E normwise <= 1e-5                    PASS
+gemm2 U= 4 A       blocks/SM= 4 p50=  0.5043 ms p95=  0.5065 mean=  0.5046 cv=0.002   263.2 GB/s  alone p50=  0.5040 ms
+gemm2 U= 4 B       blocks/SM= 1 p50=  0.7175 ms p95=  0.7234 mean=  0.7179 cv=0.005   185.0 GB/s  alone p50=  0.7286 ms
+gemm2 U= 4 B-copy  blocks/SM= 1 p50=  0.7163 ms p95=  0.7217 mean=  0.7162 cv=0.005   185.3 GB/s  alone p50=  0.7163 ms
+gemm2 U= 4 C       blocks/SM= 1 p50=  0.6533 ms p95=  0.6567 mean=  0.6534 cv=0.003   203.1 GB/s  alone p50=  0.6501 ms
+gemm2 U= 4 D2      blocks/SM= 2 p50=  0.6267 ms p95=  0.6291 mean=  0.6261 cv=0.003   211.8 GB/s  alone p50=  0.6223 ms
+gemm2 U= 4 D4      blocks/SM= 4 p50=  0.5253 ms p95=  0.5271 mean=  0.5252 cv=0.002   252.6 GB/s  alone p50=  0.5243 ms
+gemm2 U= 4 E       blocks/SM=-1 p50=  0.6793 ms p95=  0.6839 mean=  0.6793 cv=0.004   195.4 GB/s  alone p50=  0.6765 ms
+gemm2 U= 4 N       blocks/SM=-1 p50=  0.6501 ms p95=  0.6552 mean=  0.6502 cv=0.004   204.1 GB/s  alone p50=  0.6636 ms
+  control, should be 1.0:            B/B-copy = 1.002x  (diff +0.0012 ms, spread 0.0059 ms, alone 1.017x)
+  room to improve (rule 1, >= 1.10): B/A = 1.423x  (diff +0.2132 ms, spread 0.0059 ms, alone 1.446x)
+  reads in flight (rule 2, >= 1.10): C/D4 = 1.244x  (diff +0.1280 ms, spread 0.0034 ms, alone 1.240x)
+  math cost (rule 3, < 1.10):        B/C = 1.098x  (diff +0.0642 ms, spread 0.0059 ms, alone 1.121x)
+  gap to cuBLAS:                     B/E = 1.056x  (diff +0.0382 ms, spread 0.0059 ms, alone 1.077x)
+  64-column blocks (H2f):            B/N = 1.104x  (diff +0.0674 ms, spread 0.0059 ms, alone 1.098x)
+  64-column gap to cuBLAS:           N/E = 0.957x  (diff -0.0292 ms, spread 0.0050 ms, alone 0.981x)
+[WEIGHT-READ] gemm2 U=32 A: every weight read once                 PASS
+[WEIGHT-READ] gemm2 U=32 C: every weight read once                 PASS
+[WEIGHT-READ] gemm2 U=32 D2: every weight read once                PASS
+[WEIGHT-READ] gemm2 U=32 D4: every weight read once                PASS
+[WEIGHT-READ] gemm2 U=32 B-copy == B (bitwise)                     PASS
+[WEIGHT-READ] gemm2 U=32 N repeats bitwise                         PASS
+[WEIGHT-READ] gemm2 U=32 B vs E normwise <= 1e-5                   PASS
+[WEIGHT-READ] gemm2 U=32 N vs E normwise <= 1e-5                   PASS
+gemm2 U=32 A       blocks/SM= 4 p50=  3.9176 ms p95=  3.9203 mean=  3.9176 cv=0.000   271.0 GB/s  alone p50=  3.9178 ms
+gemm2 U=32 B       blocks/SM= 1 p50=  4.8670 ms p95=  4.9047 mean=  4.8676 cv=0.005   218.1 GB/s  alone p50=  4.8681 ms
+gemm2 U=32 B-copy  blocks/SM= 1 p50=  4.8640 ms p95=  4.9005 mean=  4.8636 cv=0.005   218.3 GB/s  alone p50=  4.8585 ms
+gemm2 U=32 C       blocks/SM= 1 p50=  4.5204 ms p95=  4.5393 mean=  4.5214 cv=0.003   234.9 GB/s  alone p50=  4.4604 ms
+gemm2 U=32 D2      blocks/SM= 2 p50=  4.1697 ms p95=  4.1759 mean=  4.1696 cv=0.001   254.6 GB/s  alone p50=  4.1586 ms
+gemm2 U=32 D4      blocks/SM= 4 p50=  4.0325 ms p95=  4.0381 mean=  4.0328 cv=0.001   263.3 GB/s  alone p50=  4.0308 ms
+gemm2 U=32 E       blocks/SM=-1 p50=  5.5453 ms p95=  5.5869 mean=  5.5488 cv=0.005   191.5 GB/s  alone p50=  5.4670 ms
+gemm2 U=32 N       blocks/SM=-1 p50=  4.9091 ms p95=  4.9439 mean=  4.9072 cv=0.005   216.3 GB/s  alone p50=  4.9852 ms
+  control, should be 1.0:            B/B-copy = 1.001x  (diff +0.0030 ms, spread 0.0377 ms, alone 1.002x)
+  room to improve (rule 1, >= 1.10): B/A = 1.242x  (diff +0.9494 ms, spread 0.0377 ms, alone 1.243x)
+  reads in flight (rule 2, >= 1.10): C/D4 = 1.121x  (diff +0.4879 ms, spread 0.0189 ms, alone 1.107x)
+  math cost (rule 3, < 1.10):        B/C = 1.077x  (diff +0.3466 ms, spread 0.0377 ms, alone 1.091x)
+  gap to cuBLAS:                     B/E = 0.878x  (diff -0.6783 ms, spread 0.0416 ms, alone 0.890x)
+  64-column blocks (H2f):            B/N = 0.991x  (diff -0.0420 ms, spread 0.0377 ms, alone 0.977x)
+  64-column gap to cuBLAS:           N/E = 0.885x  (diff -0.6363 ms, spread 0.0416 ms, alone 0.912x)
+H2e is decided by the gemm1 U= 4 rows only.
+H2f rule 1, gemm1 + gemm2, U= 4: B 1.9333 ms / N 1.8646 ms = 1.037x (needs >= 1.05), diff +0.0687 ms (needs > both spreads added, 0.0173 ms)
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+1545 MHz, 5000 MHz, 77, 43.87 W
+1545 MHz, 5000 MHz, 77, 43.87 W
+# device=Tesla T4 sm_75 SMs=40 max_sm_clock_MHz=1590 mem_clock_MHz=5001 bus_bits=256 spec_bw_GBps=320.1 driver=13000 runtime=13000 CUDA_VISIBLE_DEVICES=(unset) sha=90ed9f7
+# dims H=2880 I=2880 E=32 k=4 fp32 iters=200 warmup=20 l2_scrub=1 variants=V1-wide,V1
+uniform  T=    1 U= 4 V1-wide   p50=    1.987 ms p95=    2.934 mean=    2.053 cv=0.118 host_enq_p50=   0.078 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=7.04e-06 norm_rel=3.84e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+uniform  T=    1 U= 4 V1        p50=    1.918 ms p95=    2.729 mean=    1.973 cv=0.103 host_enq_p50=   0.078 ms  v0==oracle:n/a  max_abs=1.07e-06 max_rel=5.91e-06 norm_rel=3.45e-07  vs_ref=3.26e-07  layer=3220 MB used=3411 MB
+uniform  T=    1   V1-wide / V1 (p50) = 1.036x
+  stages V1-wide  : norm=0.014 router=0.014 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.204 bias1_swiglu=0.017 gemm2=0.705 bias2=0.010 combine=0.009 residual=0.004 (ms, median)
+  stages V1       : norm=0.014 router=0.014 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.209 bias1_swiglu=0.017 gemm2=0.642 bias2=0.010 combine=0.009 residual=0.004 (ms, median)
+zipf     T=    1 U= 4 V1-wide   p50=    1.972 ms p95=    2.931 mean=    2.042 cv=0.117 host_enq_p50=   0.057 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.04e-05 norm_rel=5.27e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+zipf     T=    1 U= 4 V1        p50=    1.906 ms p95=    2.728 mean=    1.963 cv=0.103 host_enq_p50=   0.057 ms  v0==oracle:n/a  max_abs=1.55e-06 max_rel=7.62e-06 norm_rel=4.89e-07  vs_ref=4.52e-07  layer=3220 MB used=3411 MB
+zipf     T=    1   V1-wide / V1 (p50) = 1.035x
+  stages V1-wide  : norm=0.014 router=0.014 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.199 bias1_swiglu=0.017 gemm2=0.700 bias2=0.010 combine=0.009 residual=0.004 (ms, median)
+  stages V1       : norm=0.014 router=0.014 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.208 bias1_swiglu=0.017 gemm2=0.637 bias2=0.010 combine=0.009 residual=0.004 (ms, median)
+same4    T=    1 U= 4 V1-wide   p50=    1.976 ms p95=    2.928 mean=    2.030 cv=0.108 host_enq_p50=   0.055 ms  v0==oracle:n/a  max_abs=1.46e-06 max_rel=7.60e-06 norm_rel=4.11e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+same4    T=    1 U= 4 V1        p50=    1.908 ms p95=    2.726 mean=    1.954 cv=0.096 host_enq_p50=   0.056 ms  v0==oracle:n/a  max_abs=1.01e-06 max_rel=6.74e-06 norm_rel=2.85e-07  vs_ref=3.69e-07  layer=3220 MB used=3411 MB
+same4    T=    1   V1-wide / V1 (p50) = 1.036x
+  stages V1-wide  : norm=0.014 router=0.014 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.200 bias1_swiglu=0.017 gemm2=0.702 bias2=0.010 combine=0.009 residual=0.004 (ms, median)
+  stages V1       : norm=0.014 router=0.014 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.210 bias1_swiglu=0.017 gemm2=0.642 bias2=0.010 combine=0.010 residual=0.004 (ms, median)
+uniform  T=    4 U=14 V1-wide   p50=    6.331 ms p95=    6.382 mean=    6.333 cv=0.004 host_enq_p50=   0.082 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.10e-05 norm_rel=5.00e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+uniform  T=    4 U=14 V1        p50=    6.461 ms p95=    6.507 mean=    6.469 cv=0.013 host_enq_p50=   0.084 ms  v0==oracle:n/a  max_abs=1.31e-06 max_rel=6.95e-06 norm_rel=3.93e-07  vs_ref=4.28e-07  layer=3221 MB used=3413 MB
+uniform  T=    4   V1-wide / V1 (p50) = 0.980x
+  stages V1-wide  : norm=0.015 router=0.018 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=3.985 bias1_swiglu=0.019 gemm2=2.212 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.016 router=0.019 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=4.309 bias1_swiglu=0.020 gemm2=2.178 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+zipf     T=    4 U= 9 V1-wide   p50=    4.263 ms p95=    4.287 mean=    4.290 cv=0.049 host_enq_p50=   0.058 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.82e-06 norm_rel=4.47e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+zipf     T=    4 U= 9 V1        p50=    4.284 ms p95=    4.303 mean=    4.311 cv=0.044 host_enq_p50=   0.057 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=8.65e-06 norm_rel=3.73e-07  vs_ref=4.47e-07  layer=3221 MB used=3413 MB
+zipf     T=    4   V1-wide / V1 (p50) = 0.995x
+  stages V1-wide  : norm=0.015 router=0.018 topk=0.007 dispatch=0.005 gather=0.006 routing_visible=0.002 gemm1=2.687 bias1_swiglu=0.018 gemm2=1.472 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.016 router=0.019 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.795 bias1_swiglu=0.019 gemm2=1.457 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+same4    T=    4 U= 4 V1-wide   p50=    2.052 ms p95=    2.226 mean=    2.098 cv=0.063 host_enq_p50=   0.054 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.02e-05 norm_rel=5.28e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+same4    T=    4 U= 4 V1        p50=    1.981 ms p95=    2.124 mean=    2.015 cv=0.049 host_enq_p50=   0.055 ms  v0==oracle:n/a  max_abs=1.64e-06 max_rel=8.23e-06 norm_rel=5.18e-07  vs_ref=4.52e-07  layer=3221 MB used=3413 MB
+same4    T=    4   V1-wide / V1 (p50) = 1.036x
+  stages V1-wide  : norm=0.014 router=0.017 topk=0.006 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.229 bias1_swiglu=0.018 gemm2=0.721 bias2=0.010 combine=0.010 residual=0.004 (ms, median)
+  stages V1       : norm=0.015 router=0.018 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.245 bias1_swiglu=0.018 gemm2=0.666 bias2=0.010 combine=0.010 residual=0.004 (ms, median)
+uniform  T=   16 U=27 V1-wide   p50=   12.060 ms p95=   12.137 mean=   12.053 cv=0.004 host_enq_p50=   0.063 ms  v0==oracle:n/a  max_abs=1.91e-06 max_rel=1.15e-05 norm_rel=5.32e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16 U=27 V1        p50=   12.060 ms p95=   12.144 mean=   12.053 cv=0.004 host_enq_p50=   0.063 ms  v0==oracle:n/a  max_abs=1.91e-06 max_rel=1.15e-05 norm_rel=5.32e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16   V1-wide / V1 (p50) = 1.000x
+  stages V1-wide  : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=7.863 bias1_swiglu=0.026 gemm2=4.130 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+  stages V1       : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=7.856 bias1_swiglu=0.025 gemm2=4.131 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+zipf     T=   16 U=21 V1-wide   p50=   10.392 ms p95=   10.473 mean=   10.411 cv=0.005 host_enq_p50=   0.083 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.15e-05 norm_rel=4.63e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16 U=21 V1        p50=   10.398 ms p95=   10.473 mean=   10.410 cv=0.005 host_enq_p50=   0.082 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.15e-05 norm_rel=4.63e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16   V1-wide / V1 (p50) = 0.999x
+  stages V1-wide  : norm=0.016 router=0.021 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=6.766 bias1_swiglu=0.026 gemm2=3.598 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+  stages V1       : norm=0.016 router=0.021 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=6.765 bias1_swiglu=0.026 gemm2=3.595 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+same4    T=   16 U= 4 V1-wide   p50=    4.101 ms p95=    4.143 mean=    4.139 cv=0.036 host_enq_p50=   0.058 ms  v0==oracle:n/a  max_abs=1.49e-06 max_rel=9.44e-06 norm_rel=4.15e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16 U= 4 V1        p50=    4.100 ms p95=    4.146 mean=    4.138 cv=0.036 host_enq_p50=   0.057 ms  v0==oracle:n/a  max_abs=1.49e-06 max_rel=9.44e-06 norm_rel=4.15e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16   V1-wide / V1 (p50) = 1.000x
+  stages V1-wide  : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.525 bias1_swiglu=0.024 gemm2=1.497 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+  stages V1       : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.508 bias1_swiglu=0.024 gemm2=1.485 bias2=0.011 combine=0.010 residual=0.006 (ms, median)
+1590 MHz, 5000 MHz, 78, 44.85 W
+# device=Tesla T4 sm_75 SMs=40 max_sm_clock_MHz=1590 mem_clock_MHz=5001 bus_bits=256 spec_bw_GBps=320.1 driver=13000 runtime=13000 CUDA_VISIBLE_DEVICES=(unset) sha=90ed9f7
+# dims H=2880 I=2880 E=32 k=4 fp32 iters=200 warmup=20 l2_scrub=1 variants=V0,V1
+uniform  T=    1 U= 4 V0        p50=    1.823 ms p95=    2.088 mean=    1.841 cv=0.035 host_enq_p50=   0.414 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.30e-06 norm_rel=4.60e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+uniform  T=    1 U= 4 V1        p50=    1.948 ms p95=    2.729 mean=    1.994 cv=0.090 host_enq_p50=   0.054 ms  v0==oracle:n/a  max_abs=1.07e-06 max_rel=5.91e-06 norm_rel=3.45e-07  vs_ref=4.60e-07  layer=3220 MB used=3411 MB
+uniform  T=    1   V0 / V1 (p50) = 0.936x
+  stages V0       : norm=0.015 router=0.015 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.014 gemm1=1.061 bias1_swiglu=0.018 gemm2=0.678 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.015 router=0.015 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.220 bias1_swiglu=0.018 gemm2=0.649 bias2=0.010 combine=0.010 residual=0.004 (ms, median)
+zipf     T=    1 U= 4 V0        p50=    1.823 ms p95=    2.094 mean=    1.853 cv=0.045 host_enq_p50=   0.412 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.03e-05 norm_rel=5.27e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+zipf     T=    1 U= 4 V1        p50=    1.949 ms p95=    2.732 mean=    2.032 cv=0.116 host_enq_p50=   0.054 ms  v0==oracle:n/a  max_abs=1.55e-06 max_rel=7.62e-06 norm_rel=4.89e-07  vs_ref=5.27e-07  layer=3220 MB used=3411 MB
+zipf     T=    1   V0 / V1 (p50) = 0.935x
+  stages V0       : norm=0.016 router=0.015 topk=0.006 dispatch=0.006 gather=0.005 routing_visible=0.013 gemm1=1.061 bias1_swiglu=0.018 gemm2=0.680 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.015 router=0.015 topk=0.007 dispatch=0.005 gather=0.005 routing_visible=0.002 gemm1=1.229 bias1_swiglu=0.018 gemm2=0.653 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+same4    T=    1 U= 4 V0        p50=    1.823 ms p95=    2.098 mean=    1.867 cv=0.053 host_enq_p50=   0.413 ms  v0==oracle:n/a  max_abs=1.37e-06 max_rel=9.10e-06 norm_rel=3.86e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+same4    T=    1 U= 4 V1        p50=    1.950 ms p95=    2.732 mean=    2.074 cv=0.136 host_enq_p50=   0.052 ms  v0==oracle:n/a  max_abs=1.01e-06 max_rel=6.74e-06 norm_rel=2.85e-07  vs_ref=4.07e-07  layer=3220 MB used=3411 MB
+same4    T=    1   V0 / V1 (p50) = 0.935x
+  stages V0       : norm=0.015 router=0.015 topk=0.007 dispatch=0.006 gather=0.005 routing_visible=0.016 gemm1=1.071 bias1_swiglu=0.018 gemm2=0.677 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.015 router=0.015 topk=0.007 dispatch=0.006 gather=0.005 routing_visible=0.002 gemm1=1.227 bias1_swiglu=0.018 gemm2=0.654 bias2=0.010 combine=0.010 residual=0.005 (ms, median)
+uniform  T=    4 U=14 V0        p50=    6.136 ms p95=    6.161 mean=    6.138 cv=0.002 host_enq_p50=   0.585 ms  v0==oracle:n/a  max_abs=1.73e-06 max_rel=1.00e-05 norm_rel=5.18e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+uniform  T=    4 U=14 V1        p50=    6.613 ms p95=    6.662 mean=    6.615 cv=0.004 host_enq_p50=   0.060 ms  v0==oracle:n/a  max_abs=1.31e-06 max_rel=6.95e-06 norm_rel=3.93e-07  vs_ref=4.46e-07  layer=3221 MB used=3413 MB
+uniform  T=    4   V0 / V1 (p50) = 0.928x
+  stages V0       : norm=0.016 router=0.018 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.015 gemm1=3.673 bias1_swiglu=0.020 gemm2=2.331 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=4.405 bias1_swiglu=0.021 gemm2=2.229 bias2=0.012 combine=0.011 residual=0.005 (ms, median)
+zipf     T=    4 U= 9 V0        p50=    3.915 ms p95=    3.959 mean=    3.925 cv=0.013 host_enq_p50=   0.496 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=8.51e-06 norm_rel=3.73e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+zipf     T=    4 U= 9 V1        p50=    4.432 ms p95=    4.533 mean=    4.456 cv=0.037 host_enq_p50=   0.057 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=8.65e-06 norm_rel=3.73e-07  vs_ref=3.36e-07  layer=3221 MB used=3413 MB
+zipf     T=    4   V0 / V1 (p50) = 0.883x
+  stages V0       : norm=0.016 router=0.019 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.015 gemm1=2.377 bias1_swiglu=0.020 gemm2=1.427 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.016 router=0.020 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.839 bias1_swiglu=0.020 gemm2=1.483 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+same4    T=    4 U= 4 V0        p50=    1.737 ms p95=    1.839 mean=    1.758 cv=0.025 host_enq_p50=   0.409 ms  v0==oracle:n/a  max_abs=1.07e-06 max_rel=6.51e-06 norm_rel=3.39e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+same4    T=    4 U= 4 V1        p50=    2.062 ms p95=    2.393 mean=    2.131 cv=0.065 host_enq_p50=   0.056 ms  v0==oracle:n/a  max_abs=1.64e-06 max_rel=8.23e-06 norm_rel=5.18e-07  vs_ref=3.77e-07  layer=3221 MB used=3413 MB
+same4    T=    4   V0 / V1 (p50) = 0.842x
+  stages V0       : norm=0.016 router=0.020 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.015 gemm1=1.076 bias1_swiglu=0.020 gemm2=0.567 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+  stages V1       : norm=0.016 router=0.019 topk=0.007 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=1.287 bias1_swiglu=0.020 gemm2=0.693 bias2=0.011 combine=0.010 residual=0.005 (ms, median)
+uniform  T=   16 U=27 V0        p50=   11.287 ms p95=   11.323 mean=   11.289 cv=0.002 host_enq_p50=   0.764 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.84e-06 norm_rel=3.99e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16 U=27 V1        p50=   12.269 ms p95=   12.373 mean=   12.267 cv=0.005 host_enq_p50=   0.064 ms  v0==oracle:n/a  max_abs=1.91e-06 max_rel=1.15e-05 norm_rel=5.32e-07  vs_ref=4.32e-07  layer=3225 MB used=3417 MB
+uniform  T=   16   V0 / V1 (p50) = 0.920x
+  stages V0       : norm=0.016 router=0.022 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.015 gemm1=7.119 bias1_swiglu=0.026 gemm2=4.086 bias2=0.012 combine=0.011 residual=0.006 (ms, median)
+  stages V1       : norm=0.016 router=0.021 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=7.922 bias1_swiglu=0.026 gemm2=4.162 bias2=0.012 combine=0.011 residual=0.006 (ms, median)
+zipf     T=   16 U=21 V0        p50=    9.080 ms p95=    9.111 mean=    9.082 cv=0.002 host_enq_p50=   0.695 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=8.35e-06 norm_rel=3.97e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16 U=21 V1        p50=   10.467 ms p95=   10.552 mean=   10.482 cv=0.004 host_enq_p50=   0.062 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.15e-05 norm_rel=4.63e-07  vs_ref=3.97e-07  layer=3225 MB used=3417 MB
+zipf     T=   16   V0 / V1 (p50) = 0.867x
+  stages V0       : norm=0.017 router=0.023 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.014 gemm1=5.765 bias1_swiglu=0.027 gemm2=3.316 bias2=0.012 combine=0.011 residual=0.006 (ms, median)
+  stages V1       : norm=0.016 router=0.021 topk=0.008 dispatch=0.006 gather=0.007 routing_visible=0.002 gemm1=6.763 bias1_swiglu=0.026 gemm2=3.597 bias2=0.012 combine=0.010 residual=0.006 (ms, median)
+same4    T=   16 U= 4 V0        p50=    2.090 ms p95=    2.119 mean=    2.091 cv=0.008 host_enq_p50=   0.466 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.64e-06 norm_rel=3.98e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16 U= 4 V1        p50=    4.274 ms p95=    4.319 mean=    4.282 cv=0.008 host_enq_p50=   0.074 ms  v0==oracle:n/a  max_abs=1.49e-06 max_rel=9.44e-06 norm_rel=4.15e-07  vs_ref=3.98e-07  layer=3225 MB used=3417 MB
+same4    T=   16   V0 / V1 (p50) = 0.489x
+  stages V0       : norm=0.018 router=0.025 topk=0.009 dispatch=0.007 gather=0.008 routing_visible=0.015 gemm1=1.434 bias1_swiglu=0.029 gemm2=0.733 bias2=0.013 combine=0.012 residual=0.007 (ms, median)
+  stages V1       : norm=0.016 router=0.020 topk=0.008 dispatch=0.006 gather=0.006 routing_visible=0.002 gemm1=2.538 bias1_swiglu=0.024 gemm2=1.503 bias2=0.011 combine=0.010 residual=0.006 (ms, median)
+1590 MHz, 5000 MHz, 77, 42.61 W

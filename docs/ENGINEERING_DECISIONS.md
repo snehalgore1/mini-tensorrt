@@ -568,3 +568,23 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Left out.** At T ≤ 4 V1 still launches the tiled kernel with nothing to do, about 13–15 µs at
   T = 1. That is a separate change.
 - **Hypothesis.** H2f in `docs/moe/HYPOTHESES.md`, pre-registered before any data.
+
+### D-MoE-33 · 64-column blocks measured: go back to 128 columns (approved 2026-12-22)
+- **Result.** H2f refuted by both rules (HYPOTHESES.md, RESULTS.md "64-column blocks"). The two GEMMs get
+  1.037× faster with 4 experts, against the 1.05× needed, and the layer gets 0.130 ms slower at uniform
+  T = 4 (spread 0.050 ms).
+- **Decision.** V1 goes back to 128-column blocks at every T, as pre-registered for this result. **Not done
+  yet:** it is its own plan and commit. Until then V1 in the code still uses 64 columns at T ≤ 4.
+- **What we learned.** The change roughly halved the imbalance on gemm2: the average SM went from 81% to 91%
+  as busy as the busiest one. But narrower blocks read 5–8% more from DRAM for
+  the same weights, and this kernel is limited mostly by memory bandwidth.
+- **Why not keep 64 columns for gemm2 only.** It should avoid the T = 4 slowdown, which is all in gemm1. But
+  with 4 experts the two GEMMs would still gain only about 1.036× (B's gemm1 plus N's gemm2, not
+  measured together). That is about 0.07 ms, and V1 is 0.13 ms behind V0 at T = 1 with that gain included.
+- **The other half of D-MoE-32, fewer launches for unused experts, was not tested on its own.** The only
+  evidence is across sessions. With 4 experts, B took 13–15 µs longer than B-copy in H2e, when both
+  launched those blocks, and 1 µs longer now that only B-copy does. That suggests 12–14 µs saved, about
+  0.3 µs per empty block, less than the 0.5–1.5 µs assumed in D-MoE-32. It is within the spread.
+- **Where V1 stands.** At T = 1, with 64 columns, it takes 1.95 ms and V0 1.82 ms. All of that gap is in
+  gemm1 (1.22 against 1.06 ms); on gemm2 V1 is slightly faster (0.65 against 0.68 ms). Going back to
+  128 columns gives up that gemm2 lead, about 0.07 ms.

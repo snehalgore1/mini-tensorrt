@@ -536,6 +536,51 @@ GPU. It compares V1 with its own earlier version, not with V0.
   - Refuted by rule 2 only: limit 64 columns to T = 1.
   - Refuted by rule 1: go back to 128 columns.
 
+- **Verdict: refuted** (H2f session 1, one run, 2026-12-22; approved 2026-12-22). Both rules fail. The SMs
+  are better balanced, as intended, but the narrower blocks cost more, which uses up most of the gain.
+  - **Run.** Colab T4 (sm_75, 40 SMs), CUDA 13.0, ECC on, sha `90ed9f7`.
+  - **Validity.** B and B-copy differ by 0.01% on gemm1 with 4 experts (limit 5%).
+  - **Correctness gate.** 375 / 375 and 32 / 32 checks pass. All five sanitizer runs report 0 errors.
+  - **The rules:**
+
+    | Rule | Needed | Measured | Result |
+    |---|---|---|---|
+    | 1. B / N, 4 experts, gemm1 + gemm2 | ≥ 1.05×, beyond both spreads added | 1.037× (0.069 ms, spreads 0.017 ms) | **failed** |
+    | 2. Layer rows at T ≤ 4 where V1 is slower than V1-wide beyond the spread | 0 of 6 | 1 of 6: uniform T = 4, +0.130 ms (spread 0.050 ms) | **failed** |
+
+    The rule 1 gain is real but too small. Against the old kernel (B-copy) it is 1.036×.
+  - **Why it failed (profiler).** The average SM is now busy 91% as long as the busiest one on gemm2 (was
+    81%) and 98% on gemm1 (was 91%). But 64-column blocks read 1.08× as many DRAM bytes on gemm1 and
+    1.05× on gemm2 for the same weights. gemm2 with 4 experts was the most uneven, so it still gains
+    1.10×; gemm1 breaks even. With more experts in use the SMs were already busy, and only the
+    extra cost is left.
+  - **Against the prediction.** I predicted supported; that was **wrong**. Two ranges held.
+
+    | Quantity | Predicted | Measured | |
+    |---|---|---|---|
+    | B / N, 4 experts, gemm1 + gemm2 | 1.06–1.10× | 1.037× | too optimistic |
+    | B / N, 4 experts, gemm1 | 1.03–1.07× | 1.001× | too optimistic |
+    | B / N, 4 experts, gemm2 | 1.12–1.17× | 1.104× | slightly too optimistic |
+    | B / N, 32 experts | 0.97–1.02× | 0.966× (gemm1 0.953×, gemm2 0.991×) | slightly too optimistic |
+    | E / N, 4 experts, sum | 0.96–1.01× | 0.929× | too optimistic |
+    | V1-wide / V1, T = 1 | 1.05–1.09× | 1.035–1.036× | too optimistic |
+    | V1-wide / V1, T = 4: uniform | 0.99–1.03× | 0.980× | slightly too optimistic |
+    | V1-wide / V1, T = 4: zipf | 1.00–1.04× | 0.995× | slightly too optimistic |
+    | V1-wide / V1, T = 4: same4 | 1.03–1.08× | 1.036× | held |
+    | V0 / V1, T = 1 | 0.94–0.98× | 0.935–0.936× | slightly too optimistic |
+    | SM balance on gemm2 | about 90% | 91% | held |
+
+    Both risks I flagged showed up: uniform T = 4, and an extra cost per block of about the size I
+    named, though it may not be a fixed one (next point).
+  - **What is not explained.** This uses the scheduling model, refitted to this session's B on gemm1. It was
+    done after seeing the data, so it is an explanation, not a test. A fixed cost of about 7 µs per
+    64-column block matches N in all four cases within 1.5%. So does reading 1.05× the data. The
+    profiler's own factors (1.08× and 1.05×), with nothing fitted to N, come within 3.5%. So the
+    timings cannot separate a fixed cost from the extra reads. Why narrower blocks read more from
+    DRAM was not tested.
+  - **What follows.** Rule 1 failed, so the pre-registered next step is to go back to 128 columns
+    (D-MoE-33).
+
 ## H3–H5
 
 These are pre-registered at their own variant checkpoints, before the variants they test exist.
