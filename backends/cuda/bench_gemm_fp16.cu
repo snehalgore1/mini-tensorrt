@@ -17,6 +17,7 @@
 #include <cuda_runtime.h>
 
 #include "backends/cuda/kernels.h"
+#include "tests/support/close_stats.h"
 
 namespace {
 #define BK_CK(call)                                                          \
@@ -102,8 +103,8 @@ int main(int argc, char** argv) {
     BK_CK(cudaMemcpy(hf.data(), Cf32, sz * sizeof(float), cudaMemcpyDeviceToHost));
     double e_vs_cub = 0.0, e_vs_f32 = 0.0;
     for (size_t i = 0; i < sz; ++i) {
-      e_vs_cub = std::fmax(e_vs_cub, std::fabs((double)hw[i] - hc[i]));
-      e_vs_f32 = std::fmax(e_vs_f32, std::fabs((double)hw[i] - hf[i]));
+      mtrt::testing::keep_max(e_vs_cub, std::fabs((double)hw[i] - hc[i]));
+      mtrt::testing::keep_max(e_vs_f32, std::fabs((double)hw[i] - hf[i]));
     }
 
     const double flop = 2.0 * n * n * n;

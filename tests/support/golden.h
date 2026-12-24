@@ -29,10 +29,9 @@ inline ErrorStats compute_error(const float* got, const float* exp, int64_t n) {
   ErrorStats s;
   for (int64_t i = 0; i < n; ++i) {
     const double diff = std::abs(static_cast<double>(got[i]) - exp[i]);
-    if (diff > s.max_abs) s.max_abs = diff;
+    keep_max(s.max_abs, diff);
     if (exp[i] != 0.0f) {
-      const double rel = diff / std::abs(exp[i]);
-      if (rel > s.max_rel) s.max_rel = rel;
+      keep_max(s.max_rel, diff / std::abs(exp[i]));
     }
   }
   return s;
@@ -46,10 +45,10 @@ inline ::testing::AssertionResult AllClose(const float* got, const float* exp,
   for (int64_t i = 0; i < n; ++i) {
     const double diff = std::abs(static_cast<double>(got[i]) - exp[i]);
     const double tol = atol + static_cast<double>(rtol) * std::abs(exp[i]);
-    if (diff > max_abs) max_abs = diff;
+    keep_max(max_abs, diff);
     const double rel = exp[i] != 0.0f ? diff / std::abs(exp[i]) : 0.0;
-    if (rel > max_rel) max_rel = rel;
-    if (diff > tol && bad < 0) bad = i;
+    keep_max(max_rel, rel);
+    if (!(diff <= tol) && bad < 0) bad = i;  // true for NaN too
   }
   if (bad < 0) return ::testing::AssertionSuccess();
   return ::testing::AssertionFailure()

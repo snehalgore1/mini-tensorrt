@@ -72,7 +72,7 @@ TEST(Gpt2Real, LogitsMatchHuggingFace) {
     if (argmax(ours, V) != argmax(ref, V)) ++mism;
     for (int64_t j = 0; j < V; ++j) {
       const double d = std::abs(static_cast<double>(ours[j]) - ref[j]);
-      if (d > max_abs) max_abs = d;
+      keep_max(max_abs, d);
     }
   }
   std::cout << "[RESULTS] GPT-2 124M vs HuggingFace: positions=" << S
@@ -116,7 +116,7 @@ TEST(Gpt2Real, FlashAttentionMatchesAndSavesMemory) {
     for (int64_t j = 0; j < V; ++j) {
       const double d = std::abs(static_cast<double>(of[0].data<float>()[i * V + j]) -
                                 ob[0].data<float>()[i * V + j]);
-      if (d > max_abs) max_abs = d;
+      keep_max(max_abs, d);
     }
   for (int64_t i = 0; i < S; ++i)
     if (argmax(of[0].data<float>() + i * V, V) != argmax(ob[0].data<float>() + i * V, V))

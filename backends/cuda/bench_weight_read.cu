@@ -44,6 +44,7 @@
 #include <cuda_runtime.h>
 
 #include "backends/cuda/moe.h"
+#include "tests/support/close_stats.h"
 
 // Shared memory is sized at launch, so C, D2 and D4 are one kernel with different launches.
 extern __shared__ __align__(16) unsigned char dyn_smem[];
@@ -420,8 +421,8 @@ void check_case(const Case& c, const std::string& name, const std::vector<float>
   for (int v : {0, 3}) {
     double d = 0, r = 0;
     for (size_t i = 0; i < out[v].size(); ++i) {
-      d = std::max(d, std::fabs(static_cast<double>(out[v][i]) - out[2][i]));
-      r = std::max(r, std::fabs(static_cast<double>(out[2][i])));
+      mtrt::testing::keep_max(d, std::fabs(static_cast<double>(out[v][i]) - out[2][i]));
+      mtrt::testing::keep_max(r, std::fabs(static_cast<double>(out[2][i])));
     }
     report(name + (v == 0 ? " B" : " N") + " vs E normwise <= 1e-5", d <= 1e-5 * r);
   }

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -34,6 +35,29 @@ void run_kernel(const std::string& op, const std::vector<const Tensor*>& ins,
 }
 
 }  // namespace
+
+// Every golden test relies on these helpers. A NaN compares false with everything, so a check
+// written as "is the error too big?" lets it through.
+TEST(CompareHelpers, OneNanFailsWhereverItIs) {
+  const std::vector<float> ref(8, 1.0f);
+  const int64_t n = static_cast<int64_t>(ref.size());
+  EXPECT_TRUE(AllClose(ref.data(), ref.data(), n, kDefaultRtol, kDefaultAtol));
+  EXPECT_LE(close_stats(ref.data(), ref.data(), n, kDefaultRtol, kDefaultAtol).worst, 1.0);
+  for (const size_t at : {size_t{0}, size_t{4}, ref.size() - 1}) {
+    SCOPED_TRACE("NaN at " + std::to_string(at));
+    std::vector<float> got = ref;
+    got[at] = std::nanf("");
+    EXPECT_FALSE(AllClose(got.data(), ref.data(), n, kDefaultRtol, kDefaultAtol));
+    const CloseStats s = close_stats(got.data(), ref.data(), n, kDefaultRtol, kDefaultAtol);
+    EXPECT_FALSE(s.worst <= 1.0);
+    EXPECT_EQ(s.worst_index, static_cast<int64_t>(at));
+    EXPECT_TRUE(std::isnan(s.max_abs));
+    EXPECT_TRUE(std::isnan(s.max_rel));
+    const ErrorStats e = compute_error(got.data(), ref.data(), n);
+    EXPECT_TRUE(std::isnan(e.max_abs));
+    EXPECT_TRUE(std::isnan(e.max_rel));
+  }
+}
 
 TEST(Golden, Add) {
   Tensor a = tensor_from_npy(load_golden("op_add_a"));

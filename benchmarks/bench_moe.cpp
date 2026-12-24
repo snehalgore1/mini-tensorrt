@@ -38,6 +38,7 @@
 #include "mtrt/executor.h"
 #include "mtrt/profiler/profiler.h"
 #include "mtrt/registry.h"
+#include "tests/support/close_stats.h"
 #include "tests/support/moe_graph.h"
 
 using namespace mtrt;
@@ -277,9 +278,9 @@ int main(int argc, char** argv) {
       for (int64_t i = 0; i < T * H; ++i) {
         const double r = moe_n.data<float>()[i];
         const double dd = std::abs(static_cast<double>(moe_g.data<float>()[i]) - r);
-        max_abs = std::max(max_abs, dd);
-        ref_max = std::max(ref_max, std::abs(r));
-        if (std::abs(r) >= 0.1) max_rel = std::max(max_rel, dd / std::abs(r));  // atol/rtol
+        testing::keep_max(max_abs, dd);
+        testing::keep_max(ref_max, std::abs(r));
+        if (std::abs(r) >= 0.1) testing::keep_max(max_rel, dd / std::abs(r));  // atol/rtol
       }
       const double g50 = pct(tg, 0.5), n50 = pct(tn, 0.5);
       const double gbps = U * expert_bytes / (g50 / 1e3) / 1e9;

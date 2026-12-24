@@ -18,6 +18,7 @@
 #include "mtrt/executor.h"
 #include "mtrt/frontend/json_loader.h"
 #include "mtrt/registry.h"
+#include "tests/support/close_stats.h"
 #include "tests/support/npy.h"
 
 using namespace mtrt;
@@ -42,7 +43,7 @@ void report(const std::string& name, const std::vector<float>& gpu,
   const float* c = cpu.data<float>();
   for (int64_t i = 0; i < static_cast<int64_t>(gpu.size()); ++i) {
     const double d = std::fabs(static_cast<double>(gpu[i]) - c[i]);
-    if (d > max_abs) max_abs = d;
+    keep_max(max_abs, d);
   }
   if (check_argmax)
     for (int64_t r = 0; r < rows; ++r)

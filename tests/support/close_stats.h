@@ -3,11 +3,16 @@
 // gtest-free comparison helpers, shared by the CPU gtest suite (via golden.h) and the CUDA
 // test binaries (which do not link gtest). See docs/ENGINEERING_DECISIONS.md D-MoE-10.
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace mtrt::testing {
+
+// m = max(m, v), except that a NaN, once seen, stays. std::max and `if (v > m) m = v` drop NaN, so
+// an all-NaN output would show an error of 0.
+inline void keep_max(double& m, double v) {
+  if (!(v <= m) && !std::isnan(m)) m = v;
+}
 
 // Combined-tolerance comparison with SEPARATELY reported statistics (used by the MoE
 // tests). Pass condition per element, as numpy.allclose:
@@ -33,15 +38,15 @@ inline CloseStats close_stats(const float* got, const float* ref, int64_t n, flo
   for (int64_t i = 0; i < n; ++i) {
     const double r = ref[i];
     const double d = std::abs(static_cast<double>(got[i]) - r);
-    if (!(d <= s.max_abs)) s.max_abs = d;  // also propagates NaN
+    keep_max(s.max_abs, d);
     if (std::abs(r) >= floor) {
-      s.max_rel = std::max(s.max_rel, d / std::abs(r));
+      keep_max(s.max_rel, d / std::abs(r));
     } else {
       s.near_zero++;
     }
     const double m = mag ? std::abs(static_cast<double>(mag[i])) : std::abs(r);
     const double ratio = d / (atol + rtol * m);
-    if (!(ratio <= s.worst)) {  // NaN -> recorded as worst
+    if (!(ratio <= s.worst) && !std::isnan(s.worst)) {  // the first NaN stays the worst
       s.worst = ratio;
       s.worst_index = i;
     }

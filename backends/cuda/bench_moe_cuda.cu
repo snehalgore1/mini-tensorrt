@@ -47,6 +47,7 @@
 #include "mtrt/op_context.h"
 #include "mtrt/registry.h"
 #include "mtrt/tensor.h"
+#include "tests/support/close_stats.h"
 
 using namespace mtrt;
 using cuda::MoEVariant;
@@ -305,8 +306,8 @@ int main(int argc, char** argv) {
       for (int vi = 0; vi < kNV; ++vi) {
         double d = 0, r = 0;
         for (size_t i = 0; i < outs[0].size(); ++i) {
-          d = std::max(d, std::fabs((double)outs[vi][i] - outs[0][i]));
-          r = std::max(r, (double)std::fabs(outs[0][i]));
+          testing::keep_max(d, std::fabs((double)outs[vi][i] - outs[0][i]));
+          testing::keep_max(r, std::fabs(outs[0][i]));
         }
         vs_v0[vi] = d / r;
       }
@@ -319,9 +320,9 @@ int main(int argc, char** argv) {
           max_rel[vi] = 0;
           for (size_t i = 0; i < ref.size(); ++i) {
             const double d = std::fabs((double)outs[vi][i] - ref[i]);
-            max_abs[vi] = std::max(max_abs[vi], d);
-            rmax = std::max(rmax, (double)std::fabs(ref[i]));
-            if (std::fabs(ref[i]) >= 0.1) max_rel[vi] = std::max(max_rel[vi], d / std::fabs(ref[i]));
+            testing::keep_max(max_abs[vi], d);
+            testing::keep_max(rmax, std::fabs(ref[i]));
+            if (std::fabs(ref[i]) >= 0.1) testing::keep_max(max_rel[vi], d / std::fabs(ref[i]));
           }
           norm_rel[vi] = max_abs[vi] / rmax;
         }
