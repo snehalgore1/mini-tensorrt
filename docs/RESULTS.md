@@ -1241,3 +1241,60 @@ rows (T = 1 and 4); the rule allowed none.
   experts, while A was within 0.2%. The ratios compare interleaved kernels, so they do not depend on it.
 - **Limits of the profiler numbers.** One profiler run per variant, 14 replays per kernel, unlocked clocks.
   gemm1 was profiled at 1.02 GHz for V1-wide and 1.33 GHz for V1, so do not compare their bandwidths.
+
+## GPT-OSS MoE layer on GPU (MoE track, Milestone 1B): current V1 vs V0
+
+- **What was run.** Sha `424a224` (D-MoE-34): V1 with 128-column streaming blocks at every T, against V0. No
+  hypothesis; the expected result was written down in D-MoE-34 before the run.
+- **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0, ECC on.
+  Clocks not lockable. Before: 1590 MHz SM / 5000 MHz memory, 79 °C, 47.4 W. After: 1590 MHz SM, 76 °C, 50.3 W.
+- **Command** (`colab/README.md`, "MoE study, V1 back to 128 columns"). 200 iterations after 20 warm-up,
+  V0 and V1 interleaved, L2 scrubbed. The stage breakdown runs each variant alone, back-to-back.
+- **Correctness gate.** `moe_cuda_test` 375 / 375, `bench_weight_read --check` 32 / 32, 0 errors in five
+  sanitizer runs.
+- **Repeats.** One full run. A shorter one at sha `30da6e9` (same kernels, 5 iterations after 2 warm-up)
+  repeats the accuracy checks with the NaN-safe comparison of D-MoE-35: 383 / 383, 32 / 32, 0 sanitizer errors.
+- **Raw data.** `docs/moe/data/`: `bench_moe_cuda_v1_128_s1.csv`, `v1_128_s1_stdout.txt`,
+  `bench_moe_cuda_recheck_s1.csv`, `recheck_s1_stdout.txt`.
+
+| Routing | T | U | V0 p50 (ms) | V1 p50 (ms) | V0 / V1, interleaved | Spread (ms) | V0 / V1, back-to-back stage sums | V1 GEMM ms (V0 GEMM ms) |
+|---|---|---|---|---|---|---|---|---|
+| uniform | 1 | 4 | 1.87 | 2.18 | 0.86× † | 0.77 | 0.87× | 2.08 (1.79) |
+| zipf | 1 | 4 | 1.88 | 2.19 | 0.86× † | 0.76 | 0.88× | 2.08 (1.80) |
+| same4 | 1 | 4 | 1.89 | 2.19 | 0.86× † | 0.76 | 0.87× | 2.11 (1.80) |
+| uniform | 4 | 14 | 6.45 | 7.41 | 0.87× | 0.18 | 0.91× | 7.16 (6.47) |
+| zipf | 4 | 9 | 4.09 | 5.04 | 0.81× | 0.13 | 0.87× | 4.71 (4.04) |
+| same4 | 4 | 4 | 1.79 | 2.40 | 0.74× † | 0.62 | 0.75× | 2.34 (1.70) |
+| uniform | 16 | 27 | 11.83 | 14.53 | 0.81× | 0.43 | 0.95× | 13.35 (12.69) |
+| zipf | 16 | 21 | 9.56 | 11.85 | 0.81× | 0.21 | 0.92× | 11.17 (10.18) |
+| same4 | 16 | 4 | 2.20 | 4.60 | 0.48× | 0.04 | 0.61× | 4.38 (2.58) |
+| uniform | 64 | 32 | 19.09 | 27.85 | 0.69× | 1.32 | 1.16× | 23.21 (26.84) |
+| zipf | 64 | 31 | 17.11 | 24.76 | 0.69× | 1.41 | 0.97× | 22.07 (21.36) |
+| same4 | 64 | 4 | 4.64 | 7.12 | 0.65× | 0.29 | 0.91× | 6.00 (5.37) |
+| uniform | 256 | 32 | 28.38 | 49.99 | 0.57× | 1.25 | 0.76× | 41.91 (31.45) |
+| zipf | 256 | 32 | 29.19 | 48.09 | 0.61× | 1.37 | 0.77× | 41.53 (31.95) |
+| same4 | 256 | 4 | 15.86 | 24.03 | 0.66× | 0.06 | 0.79× | 21.76 (16.88) |
+| uniform | 1024 | 32 | 87.05 | 116.09 | 0.75× | 1.87 | 0.85× | 107.05 (89.90) |
+| zipf | 1024 | 32 | 80.79 | 114.53 | 0.71× | 2.03 | 0.77× | 107.65 (82.23) |
+| same4 | 1024 | 4 | 69.29 | 102.46 | 0.68× | 0.89 | 0.83× | 90.71 (74.48) |
+| uniform | 4096 | 32 | 284.10 | 403.98 | 0.70× | 3.43 | 0.72× | 390.39 (277.95) |
+| zipf | 4096 | 32 | 305.69 | 403.41 | 0.76× | 2.76 | 0.78× | 385.56 (299.25) |
+| same4 | 4096 | 4 | 291.41 | 378.07 | 0.77× | 1.85 | 0.81× | 358.52 (287.38) |
+
+- **Columns.** As in the H2 table. † = V1 is slower, but by no more than the spread.
+- **V1 is slower than V0 in all 21 rows,** 0.48–0.87× interleaved. In 17 rows the gap is larger than the spread.
+- **The expectation was half right.** "Slower in all 21 rows" held. "About 0.90–0.92× at T = 1" did not: it is
+  0.86×.
+- **The four † rows look like two speeds, not random noise.** In the short run, the p50s of these rows are within
+  0.5% of this run's p95s, for V0 and V1 alike. At that slower speed V0 / V1 is 0.71× at T = 1 and 0.64× at
+  same4 T = 4, so V1 is slower at both. The cause was not measured.
+- **The short run agrees at T ≥ 256,** within 3% in all nine ratios. At T ≤ 64 it differs by up to 18%. With 5
+  iterations it is supporting evidence only.
+- **This session ran slower than H2f's, V1 more than V0.** At T = 16, where V1 runs the same code as in H2f, V1 took
+  8–18% longer and V0 about 5%. So the T = 16 ratios moved too: 0.92 / 0.87 / 0.49× in H2f (uniform / zipf /
+  same4), 0.81 / 0.81 / 0.48× here. Not explained; the clock was not logged under load.
+- **uniform T = 64 is not a win for V1.** The back-to-back sums give 1.16× there, because V0's sum is 42% above its
+  interleaved p50 while V1's is 16% below. Every other row is below 1 with both methods. Not explained.
+- **Accuracy.** V1 vs the CPU layer (T ≤ 64): max abs ≤ 4.9e-6, normwise rel ≤ 1.4e-6 (V0: ≤ 2.0e-6 and
+  ≤ 5.4e-7). V1 vs V0 normwise rel ≤ 1.8e-6 at every T. All 168 accuracy values are identical in the two runs, and
+  none is NaN. At same4 T = 4096 the difference between V1 and V0 is exactly 0, now also with the NaN-safe check.

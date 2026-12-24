@@ -460,8 +460,8 @@ Send back the six downloaded files. Nothing needs to be pasted.
 ## MoE study, V1 back to 128 columns (D-MoE-34)
 
 V1 uses 128-column blocks at every T again. This run checks that on the GPU, then compares V0 with
-the current V1 at every T, which has not been measured before. There is no hypothesis to decide; the
-expected result is in `docs/ENGINEERING_DECISIONS.md` (D-MoE-34).
+the current V1 at every T. There is no hypothesis to decide; the expected result is in
+`docs/ENGINEERING_DECISIONS.md` (D-MoE-34) and the measured one at the end of `docs/RESULTS.md`.
 
 Everything printed also goes to `/content/v1_128_log.txt`, which step 5 downloads.
 

@@ -607,7 +607,7 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   with the same reductions as in D-MoE-32, `moe_cuda_test` passes 373 / 373 and
   `bench_weight_read --check` 32 / 32. Over 12 whole-layer cases (T = 1 to 64), V1 equals the previous
   commit's V1-wide and V1-narrow its V1, in output bits and in blocks launched; V0 and the other V1
-  ablations are unchanged. **Not run on a GPU yet.**
+  ablations are unchanged.
 - **Seeded bugs.** Bringing the narrow width back into V1's kernel path is caught, in the kernel and as the
   default. Passing the wrong width in `moe_layer.cpp` is not caught by the test file, only by that
   whole-layer comparison, which is not part of the repo. (Caught since D-MoE-35.)
@@ -615,6 +615,8 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   threshold 8 (H2c). The current V1 has only been compared with V0 at T = 16, in the H2f session.
 - **What I expect (estimate, made before the run).** V1 slower than V0 in all 21 rows, about 0.90–0.92× at
   T = 1.
+- **Result (2026-12-24, RESULTS.md "current V1 vs V0").** Correctness passed on the T4, 375 / 375 and 32 / 32. V1 is
+  slower in all 21 rows, 0.48–0.87×, as expected. The T = 1 estimate was wrong: 0.86×.
 
 ### D-MoE-35 · The accuracy checks fail on NaN, and each V1 variant's settings are tested (2026-12-23)
 - **The bug.** `AllClose` (the golden tests) passed an output of all NaN, and `close_stats` (the MoE tests)
@@ -624,11 +626,13 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
   the GPU and MoE benchmarks use it, and the tolerance checks now ask whether the error is small enough.
 - **Were earlier results affected?** No sign of it. The fixed checks pass on the unchanged kernels (CPU tests,
   and the GPU tests on the host emulator). On the T4, `moe_cuda_test` also compares repeated V1 runs with
-  `==`, which fails on NaN, and those checks passed. The benchmark rows have not been rerun. One of them needs
-  it: V1 equal to V0 bitwise at same4, T = 4096 (RESULTS.md) rests on a difference of 0.
+  `==`, which fails on NaN, and those checks passed. V0 and the current V1 were rerun with the fixed
+  benchmark: all 168 accuracy values are unchanged and none is NaN. One claim rested on a difference of 0,
+  V1 equal to V0 bitwise at same4, T = 4096 (RESULTS.md), and it holds.
 - **Variant settings.** Every V1 variant is within tolerance of the goldens, so a wrong threshold or width in
   `moe_layer.cpp` went unnoticed. `variant_settings` checks which variants match V1 bitwise at 4 to 33 rows per
-  expert. It catches 12 of 12 seeded mistakes; no other check caught any. Expected on the T4: 383 checks (was 375).
+  expert. It catches 12 of 12 seeded mistakes; no other check caught any. That makes 383 checks (was 375).
 - **Benchmark options.** `bench_moe_cuda` now stops on an unknown option, a missing value or a CSV file it cannot
   open. Before, a typo ran the default variants, and a bad path saved nothing.
-- **Not run on a GPU yet.**
+- **Run on the T4 (2026-12-24, sha `30da6e9`).** `moe_cuda_test` 383 / 383, `bench_weight_read --check` 32 / 32,
+  0 errors in five sanitizer runs.
