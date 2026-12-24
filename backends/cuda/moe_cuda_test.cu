@@ -9,7 +9,8 @@
 //      outputs poisoned (0xFF) before every launch so an unwritten slot cannot hide.
 //   3. Top-k vs the CPU MoETopK kernel on tie-heavy integer logits: idx EXACT.
 //   4. Whole layer, V0 and V0-oracle: out vs golden (term-magnitude gate), V0 == V0-oracle
-//      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing.
+//      bitwise, 10 repeated runs bitwise identical, and forced routing == model routing. Each V1
+//      variant must also run its own row threshold and block width (variant_settings).
 //   5. The V1 expert GEMMs -- tiled (V1-tiled, D-MoE-22) and hybrid with the small-M path at
 //      three thresholds (V1: 16, D-MoE-28; V1-sm8; V1-sm32) and two block widths (V1: 128
 //      columns; V1-narrow: 64 at small T, D-MoE-32) -- vs a host double reference on random
@@ -414,6 +415,47 @@ void layer_case(const std::string& c) {
                layer.download_f(layer.buffers().out, n), ref, mag.data());
 }
 
+// The goldens cannot tell the V1 variants apart: every setting is within tolerance. At K = 1024 the
+// kernels add in different orders, so a variant equals V1 bitwise only if both took the same one.
+void variant_settings() {
+  using V = cuda::MoEVariant;
+  const int H = 1024, I = 256, E = 4, k = 4;  // k = E: every expert gets exactly T rows
+  std::mt19937 rng(31);
+  std::uniform_real_distribution<float> U(-0.05f, 0.05f);
+  auto rnd = [&](size_t n) {
+    std::vector<float> v(n);
+    for (float& f : v) f = U(rng);
+    return v;
+  };
+  const std::vector<float> ns(H, 1.f), gw = rnd((size_t)H * E), gb = rnd(E),
+      w1 = rnd((size_t)E * H * 2 * I), b1 = rnd((size_t)E * 2 * I), w2 = rnd((size_t)E * I * H),
+      b2 = rnd((size_t)E * H);
+  const cuda::MoEWeightsHost wh{ns.data(), gw.data(), gb.data(), w1.data(),
+                                b1.data(), w2.data(), b2.data()};
+  for (const int T : {4, 5, 8, 9, 16, 17, 32, 33}) {
+    // Block width for experts with T rows; 0 = the tiled kernel.
+    struct Want { V v; int cols; };
+    const Want want[] = {{V::kV1, T <= 16 ? 128 : 0},
+                         {V::kV1Narrow, T * k <= 16 ? 64 : T <= 16 ? 128 : 0},
+                         {V::kV1Sm8, T <= 8 ? 128 : 0},
+                         {V::kV1Sm32, T <= 32 ? 128 : 0},
+                         {V::kV1Tiled, 0}};
+    cuda::MoELayerCuda layer({T, H, I, E, k}, wh);
+    layer.set_input(rnd((size_t)T * H).data());
+    std::vector<float> v1;
+    std::string wrong;
+    for (const Want& w : want) {
+      layer.enqueue(w.v);
+      CK(cudaStreamSynchronize(layer.stream()));
+      const auto out = layer.download_f(layer.buffers().out, (size_t)T * H);
+      if (w.v == V::kV1) v1 = out;
+      if ((out == v1) != (w.cols == want[0].cols)) wrong += std::string(" ") + cuda::variant_name(w.v);
+    }
+    report("V1 variants took their own kernel, " + std::to_string(T) + " rows per expert",
+           wrong.empty(), wrong.empty() ? "" : "wrong:" + wrong);
+  }
+}
+
 // ---- 5. V1 grouped GEMM vs a host double reference, random segmentations -------------------
 // One case: segment sizes per expert (zeros allowed), K, N. Inputs are random in [-1, 1);
 // the reference is computed in double; the gate is the term-magnitude rule with zero bias.
@@ -560,6 +602,7 @@ int main() {
   dispatch_vs_cpu(s);
   topk_vs_cpu(s);
   for (const char* c : {"small", "four", "clamp", "e32", "sparse"}) layer_case(c);
+  variant_settings();
   grouped_vs_reference(s);
   cublasDestroy(cb);
   CK(cudaStreamDestroy(s));

@@ -185,7 +185,10 @@ int main(int argc, char** argv) {
   std::vector<MoEVariant> variants = {MoEVariant::kV0, MoEVariant::kV0Oracle};  // H1 protocol
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
-    auto next = [&] { return std::string(argv[++i]); };
+    auto next = [&]() -> std::string {
+      if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); }
+      return argv[++i];
+    };
     if (a == "--T") { Ts.clear(); for (auto& s : split(next())) Ts.push_back(std::stoi(s)); }
     else if (a == "--routing") routings = split(next());
     else if (a == "--iters") iters = std::stoi(next());
@@ -209,6 +212,7 @@ int main(int argc, char** argv) {
       }
       if (variants.empty()) { std::fprintf(stderr, "--variants is empty\n"); return 2; }
     }
+    else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
 
   std::string vnames;
@@ -236,6 +240,10 @@ int main(int argc, char** argv) {
                 sha.c_str(), H, I, E, K_TOP, iters, warmup, scrub ? 1 : 0, vnames.c_str());
   std::printf("%s", header);
   FILE* csv = csv_path.empty() ? nullptr : std::fopen(csv_path.c_str(), "w");
+  if (!csv_path.empty() && !csv) {
+    std::fprintf(stderr, "cannot open %s\n", csv_path.c_str());
+    return 2;
+  }
   if (csv) {
     std::fputs(header, csv);
     std::fputs("routing,T,experts_touched,variant,p50_ms,p95_ms,mean_ms,cv,host_enqueue_p50_ms,"

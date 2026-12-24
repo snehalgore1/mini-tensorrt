@@ -368,9 +368,8 @@ Send back the downloaded files, plus the notebook or the printed output of every
 
 ## MoE study, balancing the SMs (H2f)
 
-Superseded by the next section: `V1` uses 128-column blocks again (D-MoE-34), and `V1-wide` no longer
-exists. To reproduce the H2f run, change the names in steps 5 and 6: `V1` in place of `V1-wide`, and
-`V1-narrow` in place of `V1`. Or build commit `90ed9f7`, where they still work as written.
+Superseded by the next section: `V1` uses 128-column blocks again (D-MoE-34). Step 2 builds commit
+`90ed9f7`, the one H2f measured, so the names below still mean what they did then.
 
 At T ≤ 4, V1's streaming kernel worked in 64-column blocks and launched fewer for unused experts
 (D-MoE-32). `V1-wide` kept the 128-column blocks for comparison. H2f is pre-registered in
@@ -386,6 +385,7 @@ Run block **1** from the Milestone 1B section, then:
 !rm -rf mini-tensorrt
 !git clone --branch feature/moe https://github.com/snehalgore1/mini-tensorrt.git
 %cd mini-tensorrt
+!git checkout -q 90ed9f7
 !git log --oneline -1 | tee /content/h2f_log.txt
 !cmake -B build -DCMAKE_BUILD_TYPE=Release -DMTRT_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 > /dev/null
 !cmake --build build -j2 --target moe_cuda_test bench_weight_read bench_moe_cuda 2>&1 | tail -5
@@ -481,7 +481,7 @@ Run block **1** from the Milestone 1B section, then:
 
 ```bash
 %%bash
-# 3. Correctness. Must show "375 passed, 0 failed", "32 passed, 0 failed", and 0 errors five times.
+# 3. Correctness. Must show "383 passed, 0 failed", "32 passed, 0 failed", and 0 errors five times.
 cd /content/mini-tensorrt/build/backends/cuda
 SAN=$(command -v compute-sanitizer || echo /usr/local/cuda/bin/compute-sanitizer)
 {

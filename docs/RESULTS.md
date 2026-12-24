@@ -1116,6 +1116,7 @@ The arena peak equals `h[T·k, 2I] + a[T·k, I]`, the two tensors live together 
 - **What was run.** Sha `90ed9f7` (D-MoE-32), where V1's streaming kernel uses 64-column blocks at T ≤ 4.
   `bench_weight_read` times that kernel alone, at 64 columns (N) and 128 (B). `bench_moe_cuda` times
   the whole layer at both widths, as V1 and V1-wide.
+- **Names.** In this section `V1` is today's `V1-narrow` and `V1-wide` is today's `V1` (D-MoE-34).
 - **Machine.** Colab, Tesla T4 (sm_75, 40 SMs, 320 GB/s spec), driver 580.82.07, CUDA 13.0, ECC on.
   Clocks not lockable: between benchmarks the SM clock read 1545–1590 MHz, at 76–78 °C.
 - **Commands** (`colab/README.md`, "MoE study, balancing the SMs (H2f)"). 200 iterations after 20
