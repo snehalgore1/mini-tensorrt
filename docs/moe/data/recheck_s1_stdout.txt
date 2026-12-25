@@ -1,0 +1,107 @@
+30da6e9 MoE GPU: test each V1 variant's settings, strict benchmark options (D-MoE-35)
+Thu Dec 24 05:26:34 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.82.07              Driver Version: 580.82.07      CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  Tesla T4                       Off |   00000000:00:04.0 Off |                    0 |
+| N/A   40C    P8              9W /   70W |       0MiB /  15360MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+ecc.mode.current
+Enabled
+[MOE-CUDA] 383 passed, 0 failed -> all passed
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+memcheck moe_cuda_test
+[MOE-CUDA] 383 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+racecheck moe_cuda_test
+[MOE-CUDA] 383 passed, 0 failed -> all passed
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+synccheck moe_cuda_test
+[MOE-CUDA] 383 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+memcheck bench_weight_read
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+========= ERROR SUMMARY: 0 errors
+racecheck bench_weight_read
+[WEIGHT-READ] 32 passed, 0 failed -> all passed
+========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)
+# device=Tesla T4 sm_75 SMs=40 max_sm_clock_MHz=1590 mem_clock_MHz=5001 bus_bits=256 spec_bw_GBps=320.1 driver=13000 runtime=13000 CUDA_VISIBLE_DEVICES=(unset) sha=30da6e9
+# dims H=2880 I=2880 E=32 k=4 fp32 iters=5 warmup=2 l2_scrub=1 variants=V0,V1
+uniform  T=    1 U= 4 V0        p50=    2.092 ms p95=    2.116 mean=    2.096 cv=0.005 host_enq_p50=   0.441 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.30e-06 norm_rel=4.60e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+uniform  T=    1 U= 4 V1        p50=    2.941 ms p95=    2.943 mean=    2.941 cv=0.001 host_enq_p50=   0.052 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=7.04e-06 norm_rel=3.84e-07  vs_ref=4.41e-07  layer=3220 MB used=3411 MB
+uniform  T=    1   V0 / V1 (p50) = 0.711x
+zipf     T=    1 U= 4 V0        p50=    2.089 ms p95=    2.100 mean=    2.089 cv=0.003 host_enq_p50=   0.436 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.03e-05 norm_rel=5.27e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+zipf     T=    1 U= 4 V1        p50=    2.945 ms p95=    2.948 mean=    2.945 cv=0.001 host_enq_p50=   0.050 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.04e-05 norm_rel=5.27e-07  vs_ref=6.02e-07  layer=3220 MB used=3411 MB
+zipf     T=    1   V0 / V1 (p50) = 0.709x
+same4    T=    1 U= 4 V0        p50=    2.093 ms p95=    2.098 mean=    2.094 cv=0.001 host_enq_p50=   0.440 ms  v0==oracle:n/a  max_abs=1.37e-06 max_rel=9.10e-06 norm_rel=3.86e-07  vs_ref=0.00e+00  layer=3220 MB used=3411 MB
+same4    T=    1 U= 4 V1        p50=    2.943 ms p95=    2.946 mean=    2.942 cv=0.001 host_enq_p50=   0.055 ms  v0==oracle:n/a  max_abs=1.46e-06 max_rel=7.60e-06 norm_rel=4.11e-07  vs_ref=4.70e-07  layer=3220 MB used=3411 MB
+same4    T=    1   V0 / V1 (p50) = 0.711x
+uniform  T=    4 U=14 V0        p50=    6.858 ms p95=    6.869 mean=    6.854 cv=0.002 host_enq_p50=   0.604 ms  v0==oracle:n/a  max_abs=1.73e-06 max_rel=1.00e-05 norm_rel=5.18e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+uniform  T=    4 U=14 V1        p50=    8.954 ms p95=    8.958 mean=    8.955 cv=0.000 host_enq_p50=   0.059 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.10e-05 norm_rel=5.00e-07  vs_ref=5.00e-07  layer=3221 MB used=3413 MB
+uniform  T=    4   V0 / V1 (p50) = 0.766x
+zipf     T=    4 U= 9 V0        p50=    4.348 ms p95=    4.358 mean=    4.349 cv=0.001 host_enq_p50=   0.516 ms  v0==oracle:n/a  max_abs=1.19e-06 max_rel=8.51e-06 norm_rel=3.73e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+zipf     T=    4 U= 9 V1        p50=    6.111 ms p95=    6.118 mean=    6.112 cv=0.001 host_enq_p50=   0.062 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.82e-06 norm_rel=4.47e-07  vs_ref=3.91e-07  layer=3221 MB used=3413 MB
+zipf     T=    4   V0 / V1 (p50) = 0.711x
+same4    T=    4 U= 4 V0        p50=    1.949 ms p95=    1.954 mean=    1.950 cv=0.001 host_enq_p50=   0.430 ms  v0==oracle:n/a  max_abs=1.07e-06 max_rel=6.51e-06 norm_rel=3.39e-07  vs_ref=0.00e+00  layer=3221 MB used=3413 MB
+same4    T=    4 U= 4 V1        p50=    3.022 ms p95=    3.025 mean=    3.023 cv=0.000 host_enq_p50=   0.054 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.02e-05 norm_rel=5.28e-07  vs_ref=4.33e-07  layer=3221 MB used=3413 MB
+same4    T=    4   V0 / V1 (p50) = 0.645x
+uniform  T=   16 U=27 V0        p50=   12.236 ms p95=   12.415 mean=   12.268 cv=0.006 host_enq_p50=   0.779 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.84e-06 norm_rel=3.99e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+uniform  T=   16 U=27 V1        p50=   16.103 ms p95=   16.751 mean=   16.229 cv=0.016 host_enq_p50=   0.065 ms  v0==oracle:n/a  max_abs=1.91e-06 max_rel=1.15e-05 norm_rel=5.32e-07  vs_ref=4.32e-07  layer=3225 MB used=3417 MB
+uniform  T=   16   V0 / V1 (p50) = 0.760x
+zipf     T=   16 U=21 V0        p50=   10.688 ms p95=   10.703 mean=   10.535 cv=0.030 host_enq_p50=   0.867 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=8.35e-06 norm_rel=3.97e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+zipf     T=   16 U=21 V1        p50=   14.465 ms p95=   14.474 mean=   13.920 cv=0.078 host_enq_p50=   0.086 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.15e-05 norm_rel=4.63e-07  vs_ref=3.97e-07  layer=3225 MB used=3417 MB
+zipf     T=   16   V0 / V1 (p50) = 0.739x
+same4    T=   16 U= 4 V0        p50=    3.350 ms p95=    3.366 mean=    3.352 cv=0.002 host_enq_p50=   0.467 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=9.64e-06 norm_rel=3.98e-07  vs_ref=0.00e+00  layer=3225 MB used=3417 MB
+same4    T=   16 U= 4 V1        p50=    5.948 ms p95=    5.952 mean=    5.949 cv=0.001 host_enq_p50=   0.058 ms  v0==oracle:n/a  max_abs=1.49e-06 max_rel=9.44e-06 norm_rel=4.15e-07  vs_ref=3.98e-07  layer=3225 MB used=3417 MB
+same4    T=   16   V0 / V1 (p50) = 0.563x
+uniform  T=   64 U=32 V0        p50=   20.930 ms p95=   20.940 mean=   19.817 cv=0.081 host_enq_p50=   0.951 ms  v0==oracle:n/a  max_abs=1.43e-06 max_rel=1.04e-05 norm_rel=3.99e-07  vs_ref=0.00e+00  layer=3238 MB used=3434 MB
+uniform  T=   64 U=32 V1        p50=   28.518 ms p95=   28.551 mean=   27.154 cv=0.064 host_enq_p50=   0.070 ms  v0==oracle:n/a  max_abs=1.67e-06 max_rel=1.34e-05 norm_rel=4.65e-07  vs_ref=4.65e-07  layer=3238 MB used=3434 MB
+uniform  T=   64   V0 / V1 (p50) = 0.734x
+zipf     T=   64 U=31 V0        p50=   15.608 ms p95=   18.981 mean=   16.677 cv=0.114 host_enq_p50=   1.122 ms  v0==oracle:n/a  max_abs=1.70e-06 max_rel=1.16e-05 norm_rel=4.49e-07  vs_ref=0.00e+00  layer=3238 MB used=3434 MB
+zipf     T=   64 U=31 V1        p50=   20.993 ms p95=   27.302 mean=   22.801 cv=0.111 host_enq_p50=   0.093 ms  v0==oracle:n/a  max_abs=4.29e-06 max_rel=3.24e-05 norm_rel=1.14e-06  vs_ref=1.18e-06  layer=3238 MB used=3434 MB
+zipf     T=   64   V0 / V1 (p50) = 0.743x
+same4    T=   64 U= 4 V0        p50=    5.212 ms p95=    5.220 mean=    5.212 cv=0.001 host_enq_p50=   0.472 ms  v0==oracle:n/a  max_abs=1.97e-06 max_rel=1.42e-05 norm_rel=5.33e-07  vs_ref=0.00e+00  layer=3238 MB used=3434 MB
+same4    T=   64 U= 4 V1        p50=    8.159 ms p95=    8.165 mean=    8.161 cv=0.000 host_enq_p50=   0.104 ms  v0==oracle:n/a  max_abs=4.89e-06 max_rel=2.71e-05 norm_rel=1.32e-06  vs_ref=1.20e-06  layer=3238 MB used=3434 MB
+same4    T=   64   V0 / V1 (p50) = 0.639x
+uniform  T=  256 U=32 V0        p50=   24.874 ms p95=   25.107 mean=   24.777 cv=0.015 host_enq_p50=   1.094 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3291 MB used=3491 MB
+uniform  T=  256 U=32 V1        p50=   42.721 ms p95=   43.149 mean=   42.660 cv=0.008 host_enq_p50=   0.080 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.73e-06  layer=3291 MB used=3491 MB
+uniform  T=  256   V0 / V1 (p50) = 0.582x
+zipf     T=  256 U=32 V0        p50=   26.452 ms p95=   27.394 mean=   26.753 cv=0.018 host_enq_p50=   1.078 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3291 MB used=3491 MB
+zipf     T=  256 U=32 V1        p50=   44.462 ms p95=   44.722 mean=   44.033 cv=0.020 host_enq_p50=   0.072 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.44e-06  layer=3291 MB used=3491 MB
+zipf     T=  256   V0 / V1 (p50) = 0.595x
+same4    T=  256 U= 4 V0        p50=   15.024 ms p95=   15.279 mean=   15.029 cv=0.010 host_enq_p50=   0.591 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3291 MB used=3491 MB
+same4    T=  256 U= 4 V1        p50=   22.759 ms p95=   23.077 mean=   22.689 cv=0.013 host_enq_p50=   0.067 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.60e-06  layer=3291 MB used=3491 MB
+same4    T=  256   V0 / V1 (p50) = 0.660x
+uniform  T= 1024 U=32 V0        p50=   79.226 ms p95=   79.391 mean=   78.657 cv=0.010 host_enq_p50=   1.631 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3503 MB used=3700 MB
+uniform  T= 1024 U=32 V1        p50=  106.564 ms p95=  106.652 mean=  106.322 cv=0.004 host_enq_p50=   0.117 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.33e-06  layer=3503 MB used=3700 MB
+uniform  T= 1024   V0 / V1 (p50) = 0.743x
+zipf     T= 1024 U=32 V0        p50=   75.650 ms p95=   75.967 mean=   75.510 cv=0.007 host_enq_p50=   1.629 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3503 MB used=3700 MB
+zipf     T= 1024 U=32 V1        p50=  108.742 ms p95=  111.647 mean=  109.052 cv=0.013 host_enq_p50=   0.113 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.66e-06  layer=3503 MB used=3700 MB
+zipf     T= 1024   V0 / V1 (p50) = 0.696x
+same4    T= 1024 U= 4 V0        p50=   64.514 ms p95=   65.129 mean=   64.241 cv=0.013 host_enq_p50=   1.103 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=3503 MB used=3700 MB
+same4    T= 1024 U= 4 V1        p50=   95.833 ms p95=  105.007 mean=   97.637 cv=0.038 host_enq_p50=   0.118 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.54e-06  layer=3503 MB used=3700 MB
+same4    T= 1024   V0 / V1 (p50) = 0.673x
+uniform  T= 4096 U=32 V0        p50=  273.139 ms p95=  274.944 mean=  273.515 cv=0.003 host_enq_p50=   3.654 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=4353 MB used=4550 MB
+uniform  T= 4096 U=32 V1        p50=  389.470 ms p95=  392.139 mean=  389.838 cv=0.003 host_enq_p50=   0.131 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.57e-06  layer=4353 MB used=4550 MB
+uniform  T= 4096   V0 / V1 (p50) = 0.701x
+zipf     T= 4096 U=32 V0        p50=  296.460 ms p95=  297.038 mean=  295.919 cv=0.004 host_enq_p50=   3.722 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=4353 MB used=4550 MB
+zipf     T= 4096 U=32 V1        p50=  391.687 ms p95=  392.329 mean=  391.266 cv=0.002 host_enq_p50=   0.126 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=1.51e-06  layer=4353 MB used=4550 MB
+zipf     T= 4096   V0 / V1 (p50) = 0.757x
+same4    T= 4096 U= 4 V0        p50=  275.565 ms p95=  278.756 mean=  275.773 cv=0.006 host_enq_p50=   3.063 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=4353 MB used=4550 MB
+same4    T= 4096 U= 4 V1        p50=  359.364 ms p95=  360.976 mean=  358.615 cv=0.005 host_enq_p50=   0.121 ms  v0==oracle:n/a  max_abs=-1.00e+00 max_rel=-1.00e+00 norm_rel=-1.00e+00  vs_ref=0.00e+00  layer=4353 MB used=4550 MB
+same4    T= 4096   V0 / V1 (p50) = 0.767x
+RECHECK: 42 rows (expect 42), 0 with NaN (expect 0)
+RECHECK: V1 vs V0 at same4, T=4096: 0.000e+00

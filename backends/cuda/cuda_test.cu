@@ -11,8 +11,10 @@
 #include <cuda_runtime.h>
 
 #include "backends/cuda/kernels.h"
+#include "tests/support/close_stats.h"
 #include "tests/support/npy.h"
 
+using mtrt::testing::keep_max;
 using mtrt::testing::load_golden;
 using mtrt::testing::NpyArray;
 
@@ -53,8 +55,8 @@ void check(const std::string& name, const std::vector<float>& got,
   int bad = -1;
   for (size_t i = 0; i < exp.size(); ++i) {
     const double d = std::fabs((double)got[i] - exp[i]);
-    if (d > max_abs) max_abs = d;
-    if (d > atol + (double)rtol * std::fabs(exp[i]) && bad < 0) bad = (int)i;
+    keep_max(max_abs, d);
+    if (!(d <= atol + (double)rtol * std::fabs(exp[i])) && bad < 0) bad = (int)i;  // NaN too
   }
   const bool ok = bad < 0 && got.size() == exp.size();
   std::printf("[CUDA-TEST] %-12s %s  (max_abs_err=%.3e)\n", name.c_str(),
