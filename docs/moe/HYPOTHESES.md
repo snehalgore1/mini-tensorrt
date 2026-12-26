@@ -225,8 +225,9 @@ run on a GPU. Named H2b, not H3, because H3–H5 are reserved for other question
     - **The named risk happened: the streaming kernel reads weights slower than cuBLAS.** At
       T = 1 each GEMM stage is a read of the 4 touched experts' weights. gemm1 reads 265 MB:
       V0 1.06 ms ≈ 250 GB/s, V1 1.23 ms ≈ 217 GB/s. gemm2 reads 133 MB: V0 0.68 ms ≈ 196 GB/s,
-      V1 0.71 ms ≈ 186 GB/s. The padding cost is gone (V1 is 1.8–2.0× faster than V1-tiled at
-      T ≤ 16), but what is left is a weight-read race, and cuBLAS wins it.
+      V1 0.71 ms ≈ 186 GB/s. The padding cost is gone (V1 is 1.8–2.0× faster than V1-tiled in
+      8 of the 9 rows at T ≤ 16; same4, T = 16 ties at 0.98×), but what is left is a weight-read
+      race, and cuBLAS wins it.
     - **Rows above 8 reread the weights.** The kernel holds 8 rows of accumulators, so an expert
       with m rows reads its weights ⌈m/8⌉ times. same4, T = 16 (16 rows per expert, 2 passes)
       doubles the GEMM time (gemm1 2.58 vs 1.33 ms), and uniform T = 256 (~32 rows, 4 passes) is

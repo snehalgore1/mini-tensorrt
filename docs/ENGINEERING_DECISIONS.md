@@ -400,7 +400,8 @@ Approved at Checkpoint 3 ([moe/GPU_DISPATCH_DESIGN.md](moe/GPU_DISPATCH_DESIGN.m
 - **Result.** H2b refuted (HYPOTHESES.md, RESULTS.md "V1 with the small-M path vs V0"). V1 is
   0.48–0.94× V0 at T ≤ 16 and slower at every T. Tests 177/177; all three sanitizers clean.
 - **What the small-M path fixed.** The padded-tile cost of D-MoE-23: V1 is 1.8–2.0× faster than
-  V1-tiled at T ≤ 16 (attribution run, `--variants V1-tiled,V1`).
+  V1-tiled in 8 of the 9 rows at T ≤ 16 (attribution run, `--variants V1-tiled,V1`). The ninth,
+  same4 T = 16, ties at 0.98×: 16 rows per expert need two passes over the weights.
 - **Remaining cause 1: weight-read speed.** At T = 1 the streaming kernel reads at ≈ 217 GB/s on
   gemm1 against cuBLAS's ≈ 250 GB/s (derived, bytes ÷ stage time). Because the sync V1 removes
   is worth ~0.01 ms of GPU time, a sync-free layer cannot win at small T unless its GEMM is at
