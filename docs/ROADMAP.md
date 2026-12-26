@@ -2,7 +2,9 @@
 
 **Current week: 8** (Weeks 1–5 done; Week 7 did *both* CUDA and INT8; Week 6 ONNX
 frontend done for the transformer op set — loads real `.onnx`, matches ONNX Runtime,
-proves the IR is frontend-agnostic — with only Conv/CNN left out of scope. Stretch work
+proves the IR is frontend-agnostic — with only Conv/CNN left out of scope. Week 8 is done
+except for two diagrams: the graph before and after fusion, and the arena's memory lifetimes.
+The MoE track's status is at the end of this file. Stretch work
 beyond the roadmap: GEMM autotuning, FlashAttention (CPU + a CUDA T4 kernel), a WMMA FP16
 tensor-core GEMM, BatchedMatMul tuning, prefill/decode throughput. All measured in
 `docs/RESULTS.md`.)
@@ -160,13 +162,16 @@ Stop and reconsider if any of these happen:
 Strictly two milestones. Full GPT-OSS-20B inference, MXFP4, expert parallelism and continuous
 batching are **out of scope**.
 
-- **1A: CPU correctness and runtime integration.**
+- **1A: CPU correctness and runtime integration. Done.**
   - Semantics are verified against the official GPT-OSS `MLPBlock` (`docs/moe/SEMANTICS.md`).
   - Six CPU ops, with goldens per stage, run through the planned `Executor`.
   - Allocation-free across routing changes.
   - `bench_moe` measures naive vs grouped.
   - Decisions are in `docs/ENGINEERING_DECISIONS.md`.
 - **1B: GPU study on a T4.**
-  - Variants V0 / V0-oracle / V1 / V2 and hypotheses H1–H5.
+  - Planned: variants V0 / V0-oracle / V1 / V2 and hypotheses H1–H5.
+  - **Done:** V0, V0-oracle and V1; H1, H2 and five follow-ups (H2b–H2f), all refuted. V1 is
+    slower than V0 in all 21 rows (`docs/RESULTS.md`, "current V1 vs V0").
+  - **Not started:** V2, H3–H5, and H1's second session.
   - Measured-only results.
   - Each GPU variant and each hypothesis verdict needs approval before it lands.
